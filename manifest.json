@@ -1,0 +1,17 @@
+{
+  "name": "The Aethercrypt: Crowfeed",
+  "short_name": "Crowfeed",
+  "description": "Crowfeed v1.5 — identidades, publicaciones multimedia y mensajes simulados.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09070c",
+  "theme_color": "#09070c",
+  "icons": [
+    {
+      "src": "assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09070c">
+  <meta name="description" content="Crowfeed — tu pequeño universo social dentro de The Aethercrypt.">
+  <title>Crowfeed — The Aethercrypt</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" data-view="home" aria-label="Crowfeed inicio">
+        <span class="brand-mark">✦</span>
+        <span><strong>CROWFEED</strong><small>THE AETHERCRYPT NETWORK</small></span>
+      </a>
+      <div class="account-switcher">
+        <div id="active-avatar" class="avatar">?</div>
+        <div class="account-switcher-text"><strong id="active-name">Sin cuenta</strong><small id="active-handle">@—</small></div>
+        <button class="icon-button" id="account-menu-button" title="Cambiar cuenta" aria-label="Cambiar cuenta">⌄</button>
+      </div>
+      <nav class="main-nav" aria-label="Navegación principal">
+        <button class="nav-item active" data-view="home"><span>⌂</span> Inicio</button>
+        <button class="nav-item" data-view="explore"><span>⌕</span> Explorar</button>
+        <button class="nav-item" data-view="profile"><span>◉</span> Mi perfil</button>
+        <button class="nav-item" data-view="messages"><span>✉</span> Mensajes</button>
+        <button class="nav-item" data-view="settings"><span>⚙</span> Personalización</button>
+      </nav>
+      <button class="primary-button compose-open">Crear publicación <span>＋</span></button>
+      <div class="sidebar-bottom">
+        <span class="tiny-raven">♜</span>
+        <p>Un universo de voces.<br><b>Una identidad a la vez.</b></p>
+        <small>LOCAL SIMULATOR · v1.5</small>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="mobile-header">
+        <a class="brand" href="#" data-view="home"><span class="brand-mark">✦</span><strong>CROWFEED</strong></a>
+        <button class="icon-button" id="mobile-account-button" aria-label="Cambiar cuenta">◉</button>
+      </header>
+      <section id="view-root" aria-live="polite"></section>
+    </main>
+
+    <aside class="rightbar">
+      <div class="right-card">
+        <span class="eyebrow">THE AETHERCRYPT</span>
+        <h2>Every voice<br>leaves a trace.</h2>
+        <p>Crea personajes, cambia de identidad y construye historias en tu propio espacio.</p>
+        <div class="ornament">✧ ───── ✧</div>
+      </div>
+      <div class="right-card note-card">
+        <h3>Tu espacio, tus reglas</h3>
+        <p>Esta versión guarda los datos en este navegador. No hay perfiles públicos en Internet ni sincronización entre dispositivos.</p>
+      </div>
+      <footer>THE AETHERCRYPT © <span id="year"></span></footer>
+    </aside>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
