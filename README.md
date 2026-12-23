@@ -35,3 +35,10 @@ You can also open `index.html` directly, but Live Server is recommended for the 
 - The service worker may keep an older cached version briefly. After updating, reload with **Ctrl + F5**; if necessary, clear the site's cached data in the browser.
 
 **The Aethercrypt · Worlds forgotten. Stories eternal.**
+
+
+## Crowfeed 2.2 — Feed & social features
+- Inicio now includes every public post from every identity by default. Private posts remain visible only to their author. Optional filters: all posts, followed identities, or media posts. Muting no longer silently removes posts from the global home feed.
+- Added repost toggles and a local notifications center for likes, comments, follows, and reposts.
+- Added favicon.ico at the site root as well as PNG/SVG variants, with refreshed cache version.
+- Posts whose author record is missing now remain visible with a fallback author label instead of disappearing.

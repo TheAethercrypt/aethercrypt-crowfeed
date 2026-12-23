@@ -1,5 +1,5 @@
-const CACHE = "crowfeed-v2-0";
-const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.json", "./assets/favicon.svg"];
+const CACHE = "crowfeed-v2-2";
+const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.json", "./assets/favicon.svg", "./assets/favicon.png", "./assets/favicon.ico", "./favicon.ico"];
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS))));
 self.addEventListener("activate", event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))));
 self.addEventListener("fetch", event => {

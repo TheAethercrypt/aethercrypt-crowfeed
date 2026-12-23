@@ -4,18 +4,19 @@
   const $ = (s, root = document) => root.querySelector(s);
   const esc = (v = "") => String(v).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const defaultState = () => ({ activeId: null, accounts: [], posts: [], messages: [], theme: { bg:"#09070c", panel:"#120d15", accent:"#bd668d", text:"#f0e8ee", font:"DM Sans", radius:17 }, folders:["Unsorted"] });
+  const defaultState = () => ({ activeId: null, accounts: [], posts: [], messages: [], notifications: [], theme: { bg:"#09070c", panel:"#120d15", accent:"#bd668d", text:"#f0e8ee", font:"DM Sans", radius:17 }, folders:["Unsorted"] });
   let state = load();
   let currentView = "home";
   let toastTimer;
   let selectedChat = null;
   let pendingMedia = null;
+  let homeFilter = "all";
 
   function load() {
     try {
       const current = localStorage.getItem(KEY) || localStorage.getItem("aethercrypt_crowfeed_v1") || "{}";
       const data = JSON.parse(current);
-      return { ...defaultState(), ...data, messages:data.messages || [], folders:data.folders || ["Unsorted"], accounts:(data.accounts||[]).map(a=>({...a, folder:a.folder||"Unsorted", followersCount:a.followersCount ?? (a.followers||[]).length, followingCount:a.followingCount ?? (a.following||[]).length})), posts:(data.posts||[]).map(p=>({...p, commentsVisible:p.commentsVisible !== false, manualLikes:p.manualLikes ?? null})) , theme:{...defaultState().theme, ...(data.theme || {})} };
+      return { ...defaultState(), ...data, messages:data.messages || [], notifications:data.notifications || [], folders:data.folders || ["Unsorted"], accounts:(data.accounts||[]).map(a=>({...a, folder:a.folder||"Unsorted", followersCount:a.followersCount ?? (a.followers||[]).length, followingCount:a.followingCount ?? (a.following||[]).length})), posts:(data.posts||[]).map(p=>({...p, commentsVisible:p.commentsVisible !== false, manualLikes:p.manualLikes ?? null})) , theme:{...defaultState().theme, ...(data.theme || {})} };
     } catch { return defaultState(); }
   }
   function save() {
@@ -59,8 +60,18 @@
     return `<header class="view-header"><h1>${title}</h1><p>${subtitle}</p></header>`;
   }
   function visiblePosts() {
-    const me=active();
-    return state.posts.filter(p => (p.visibility === "public" || p.authorId === state.activeId) && (p.authorId===state.activeId || !me?.muted?.includes(p.authorId)) && (!me?.following?.length || p.authorId===state.activeId || me.following.includes(p.authorId)));
+    // Inicio muestra TODAS las publicaciones públicas de todas las identidades.
+    // Las privadas solo aparecen para su autora. Los filtros son opcionales.
+    let posts = state.posts.filter(p => p.visibility !== "private" || p.authorId === state.activeId);
+    if (homeFilter === "following") posts = posts.filter(p => p.authorId === state.activeId || (active()?.following || []).includes(p.authorId));
+    if (homeFilter === "media") posts = posts.filter(p => !!p.media);
+    return posts;
+  }
+  function addNotification(toId, fromId, type, postId) {
+    if (!toId || !fromId || toId === fromId) return;
+    state.notifications ||= [];
+    state.notifications.unshift({id:uid(),toId,fromId,type,postId,createdAt:Date.now(),read:false});
+    state.notifications = state.notifications.slice(0,250);
   }
   function formatPostText(text) {
     return esc(text).replace(/(^|\s)#([a-zA-Z0-9_]+)/g, '$1<span class="hashtag">#$2</span>')
@@ -71,25 +82,24 @@
     return `<div class="comment">${avatarMarkup(author,"avatar comment-avatar")}<div class="comment-body"><div class="post-meta"><strong>${esc(c.authorName || author.name)}</strong><span>@${esc(author.handle)}</span></div><div class="comment-text">${formatPostText(c.text)}</div><button class="text-action" data-action="reply-comment" data-post="${esc(post.id)}" data-comment="${esc(c.id)}">Responder</button>${(c.replies || []).map(r => {const ra=state.accounts.find(a=>a.id===r.authorId)||{name:r.authorName||"Cuenta",handle:"unknown",avatar:""};return `<div class="comment-reply">${avatarMarkup(ra,"avatar reply-avatar")}<div><b>${esc(r.authorName||ra.name)}</b> <span>@${esc(ra.handle)}</span><div>${formatPostText(r.text)}</div></div></div>`;}).join("")}</div></div>`;
   }
   function postCard(post) {
-    const author = state.accounts.find(a => a.id === post.authorId);
-    if (!author) return "";
+    const author = state.accounts.find(a => a.id === post.authorId) || {id:"",name:"Identidad desconocida",handle:"cuenta_no_disponible",avatar:""};
     const liked = (post.likes || []).includes(state.activeId), isOwn = post.authorId === state.activeId, bookmarked=(active()?.savedPosts||[]).includes(post.id);
     const media = post.media ? (post.media.type.startsWith("video/") ? `<video class="post-media" controls src="${post.media.data}"></video>` : `<img class="post-media" src="${post.media.data}" alt="Archivo adjunto">`) : "";
     const likesCount = post.manualLikes === null || post.manualLikes === undefined ? (post.likes?.length || 0) : Number(post.manualLikes);
     return `<article class="post ${post.pinned ? "pinned-post" : ""}" data-post="${esc(post.id)}">
       ${avatarMarkup(author)}<div class="post-main">
-        ${post.pinned ? '<div class="pinned-label">⌁ PUBLICACIÓN FIJADA</div>' : ""}
+        ${post.pinned ? '<div class="pinned-label">⌁ PUBLICACIÓN FIJADA</div>' : ""}${post.repostedBy?.length ? `<div class="repost-note">⟳ Compartida por ${post.repostedBy.map(id=>esc(state.accounts.find(a=>a.id===id)?.name||"una identidad")).join(", ")}</div>` : ""}
         <div class="post-meta"><strong>${esc(author.name)}</strong><span>@${esc(author.handle)}</span><span>· ${new Date(post.createdAt).toLocaleString("es-ES", { dateStyle:"medium", timeStyle:"short" })}</span></div>
         <div class="post-text">${formatPostText(post.text)}</div>${media}
         ${(post.tags || []).length ? `<div class="tag-row">${post.tags.map(t=>`<span>#${esc(t)}</span>`).join("")}</div>` : ""}
         <span class="post-visibility">${post.visibility === "private" ? "◉ Solo esta cuenta" : "✧ Público en este simulador"}</span>
-        <div class="post-actions"><button data-action="like" class="${liked ? "liked" : ""}">♡ ${likesCount}</button><button data-action="bookmark" class="${bookmarked?"liked":""}">${bookmarked?"◆ Guardado":"◇ Guardar"}</button><button data-action="toggle-comments">${post.commentsVisible === false ? "Mostrar comentarios" : `◌ ${post.comments?.length || 0} Comentarios`}</button>${isOwn ? `<button data-action="pin">${post.pinned ? "Desfijar" : "Fijar"}</button><button data-action="edit-post">Editar</button><button data-action="delete">Eliminar</button>` : ""}</div>
+        <div class="post-actions"><button data-action="like" class="${liked ? "liked" : ""}">♡ ${likesCount}</button><button data-action="repost">⟳ ${post.reposts?.length||0} Repost</button><button data-action="bookmark" class="${bookmarked?"liked":""}">${bookmarked?"◆ Guardado":"◇ Guardar"}</button><button data-action="toggle-comments">${post.commentsVisible === false ? "Mostrar comentarios" : `◌ ${post.comments?.length || 0} Comentarios`}</button>${isOwn ? `<button data-action="pin">${post.pinned ? "Desfijar" : "Fijar"}</button><button data-action="edit-post">Editar</button><button data-action="delete">Eliminar</button>` : ""}</div>
         ${post.commentsVisible === false ? '<div class="comments-hidden">Los comentarios están ocultos. <button data-action="toggle-comments">Mostrar</button></div>' : `<div class="comments">${(post.comments || []).map(c => commentMarkup(post,c)).join("")}<form class="comment-form" data-comment-form="${esc(post.id)}"><input name="comment" maxlength="400" placeholder="Escribe una respuesta…" required><button class="small-button">Responder</button></form></div>`}
       </div></article>`;
   }
   function renderHome() {
     const posts = visiblePosts().sort((a,b) => b.createdAt - a.createdAt);
-    $("#view-root").innerHTML = `${header("Inicio", "Las voces de tu pequeño universo.")}${active() ? `
+    $("#view-root").innerHTML = `${header("Inicio", "Todas las voces públicas de tu universo, sin limitarse a la cuenta activa.")}<div class="feed-toolbar"><label>Mostrar <select id="home-filter"><option value="all" ${homeFilter==="all"?"selected":""}>Todas las publicaciones</option><option value="following" ${homeFilter==="following"?"selected":""}>Solo seguidos</option><option value="media" ${homeFilter==="media"?"selected":""}>Con imágenes o vídeos</option></select></label><span class="small-muted">${visiblePosts().length} publicaciones</span></div>${active() ? `
       <form class="composer" id="quick-post">
         ${avatarMarkup(active())}
         <div class="composer-body"><textarea name="text" maxlength="1500" placeholder="¿Qué está pensando tu personaje? Usa #etiquetas y emojis ✦">${esc(active().draft||"")}</textarea><div id="media-preview" class="media-preview"></div>
@@ -125,6 +135,13 @@
     const a=active(); if(!a)return;
     openModal("Editar perfil",`<form id="profile-form"><div class="field"><label>Nombre visible</label><input name="name" maxlength="40" required value="${esc(a.name)}"></div><div class="field"><label>Nombre de usuario (sin @)</label><input name="handle" maxlength="24" pattern="[A-Za-z0-9_]+" required value="${esc(a.handle)}"></div><div class="field"><label>Biografía</label><textarea name="bio" maxlength="240">${esc(a.bio||"")}</textarea></div><div class="form-row"><div class="field"><label>Avatar desde tu dispositivo</label><input name="avatarFile" type="file" accept="image/*"></div><div class="field"><label>Banner desde tu dispositivo</label><input name="bannerFile" type="file" accept="image/*"></div></div><div class="field"><label>O URL de avatar</label><input name="avatarUrl" type="url" placeholder="https://…" value="${esc(a.avatar?.startsWith("data:")?"":a.avatar||"")}"></div><div class="field"><label>O URL de banner</label><input name="bannerUrl" type="url" placeholder="https://…" value="${esc(a.banner?.startsWith("data:")?"":a.banner||"")}"></div><div class="field"><label>Color del perfil</label><input name="color" type="color" value="${esc(a.color||"#42243b")}"></div><div class="form-row"><div class="field"><label>Número de seguidores (manual)</label><input name="followersCount" type="number" min="0" max="999999999" value="${Number(a.followersCount??a.followers?.length??0)}"></div><div class="field"><label>Número de seguidos (manual)</label><input name="followingCount" type="number" min="0" max="999999999" value="${Number(a.followingCount??a.following?.length??0)}"></div></div><button class="small-button">Guardar perfil</button></form>`);
   }
+  function renderNotifications() {
+    if(!requireAccount()) return;
+    const items=(state.notifications||[]).filter(n=>n.toId===state.activeId);
+    items.forEach(n=>n.read=true); save();
+    const rows=items.map(n=>{const from=state.accounts.find(a=>a.id===n.fromId);const post=state.posts.find(p=>p.id===n.postId);const words={like:"le ha dado Me gusta a tu publicación",comment:"ha comentado en tu publicación",follow:"ha comenzado a seguirte",repost:"ha compartido tu publicación"};return `<div class="notification-row">${avatarMarkup(from||{name:"?"})}<div><b>${esc(from?.name||"Identidad eliminada")}</b> ${words[n.type]||"ha interactuado contigo"}<small>${new Date(n.createdAt).toLocaleString("es-ES")}${post?` · “${esc((post.text||"Publicación multimedia").slice(0,70))}”`:""}</small></div></div>`;}).join("");
+    $("#view-root").innerHTML=`${header("Notificaciones","La actividad de tus identidades.")}${rows||'<div class="empty-state"><h2>Todo en calma</h2><p>Cuando alguien interactúe con tus publicaciones, aparecerá aquí.</p></div>'}`;
+  }
   function renderSaved() {
     if(!requireAccount())return;
     const ids=active().savedPosts||[], posts=ids.map(id=>state.posts.find(p=>p.id===id)).filter(Boolean).sort((a,b)=>b.createdAt-a.createdAt);
@@ -146,10 +163,12 @@
     if (currentView === "home") renderHome();
     if (currentView === "profile") renderProfile();
     if (currentView === "saved") renderSaved();
+    if (currentView === "notifications") renderNotifications();
     if (currentView === "explore") renderExplore();
     if (currentView === "settings") renderSettings();
     if (currentView === "messages") renderMessages();
     document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === currentView));
+    const nb = $('[data-view="notifications"]'); if(nb){const unread=(state.notifications||[]).filter(n=>n.toId===state.activeId&&!n.read).length;nb.innerHTML=`<span>♧</span> Notificaciones ${unread?`<i class="unread-dot">${unread}</i>`:""}`;}
     const mb = $('[data-view="messages"]'); if (mb) mb.innerHTML = `<span>✉</span> Mensajes ${state.messages.filter(m=>m.toId===state.activeId&&!m.read).length ? `<i class="unread-dot">${state.messages.filter(m=>m.toId===state.activeId&&!m.read).length}</i>` : ""}`;
   }
   function setView(view) { currentView = view; render(); window.scrollTo(0,0); }
@@ -243,10 +262,11 @@
     if (action === "accounts") renderIdentityManager();
     if (action === "edit-profile") openEditProfile();
     if (action === "view-avatar") { const src=actionButton.dataset.src; if(src) openModal(actionButton.dataset.name||"Avatar",`<img class="avatar-lightbox" src="${src}" alt="Avatar ampliado">`); }
+    if (action === "repost") { if(!requireAccount())return; const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post){post.reposts||=[];const had=post.reposts.includes(state.activeId);post.reposts=had?post.reposts.filter(id=>id!==state.activeId):[...post.reposts,state.activeId];if(!had)addNotification(post.authorId,state.activeId,"repost",post.id);save();render();notify(had?"Repost eliminado.":"Publicación compartida.");} }
     if (action === "bookmark") { if(!requireAccount())return; const postId=actionButton.closest("[data-post]")?.dataset.post, me=active(); me.savedPosts||=[]; me.savedPosts=me.savedPosts.includes(postId)?me.savedPosts.filter(x=>x!==postId):[...me.savedPosts,postId]; save(); render(); }
     if (action === "save-draft") { if(!requireAccount())return; active().draft=$("#quick-post textarea")?.value||""; save(); notify("Borrador guardado en esta identidad."); }
     if (action === "mute") { if(!requireAccount())return; const id=actionButton.dataset.id, me=active(); me.muted||=[]; me.muted=me.muted.includes(id)?me.muted.filter(x=>x!==id):[...me.muted,id]; save(); renderExplore(); }
-    if (action === "follow") { if(!requireAccount()) return; const target=actionButton.dataset.id, me=active(); me.following||=[]; me.following=me.following.includes(target)?me.following.filter(x=>x!==target):[...me.following,target]; me.followingCount=me.following.length; const other=state.accounts.find(a=>a.id===target); if(other){other.followers||=[];other.followers=me.following.includes(target)?[...new Set([...other.followers,me.id])]:other.followers.filter(x=>x!==me.id);other.followersCount=other.followers.length;} save(); renderExplore(); }
+    if (action === "follow") { if(!requireAccount()) return; const target=actionButton.dataset.id, me=active(); me.following||=[]; me.following=me.following.includes(target)?me.following.filter(x=>x!==target):[...me.following,target]; me.followingCount=me.following.length; const other=state.accounts.find(a=>a.id===target); if(other){other.followers||=[];other.followers=me.following.includes(target)?[...new Set([...other.followers,me.id])]:other.followers.filter(x=>x!==me.id);other.followersCount=other.followers.length;} if(me.following.includes(target)) addNotification(target,me.id,"follow"); save(); renderExplore(); }
     if (action === "toggle-comments") { const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post){post.commentsVisible=post.commentsVisible===false;save();render();} }
     if (action === "edit-post") { const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post){openModal("Editar publicación",`<form id="edit-post-form" data-post-id="${esc(post.id)}"><div class="field"><label>Texto</label><textarea name="text" maxlength="1500">${esc(post.text||"")}</textarea></div><div class="form-row"><div class="field"><label>Fecha y hora</label><input name="datetime" type="datetime-local" value="${new Date(post.createdAt).toISOString().slice(0,16)}" required></div><div class="field"><label>Número de likes</label><input name="likes" type="number" min="0" max="999999999" value="${post.manualLikes??post.likes?.length??0}"></div></div><button class="small-button">Guardar cambios</button></form>`);} }
     if (action === "switch") {
@@ -276,14 +296,14 @@
     if (action === "like") {
       if (!requireAccount()) return;
       const post = state.posts.find(p => p.id === actionButton.closest("[data-post]")?.dataset.post); if (!post) return;
-      post.likes ||= []; const wasLiked=post.likes.includes(state.activeId); post.likes = wasLiked ? post.likes.filter(id => id !== state.activeId) : [...post.likes, state.activeId]; if(post.manualLikes!==null&&post.manualLikes!==undefined) post.manualLikes=Math.max(0,Number(post.manualLikes)+(wasLiked?-1:1));
+      post.likes ||= []; const wasLiked=post.likes.includes(state.activeId); post.likes = wasLiked ? post.likes.filter(id => id !== state.activeId) : [...post.likes, state.activeId]; if(post.manualLikes!==null&&post.manualLikes!==undefined) post.manualLikes=Math.max(0,Number(post.manualLikes)+(wasLiked?-1:1)); if(!wasLiked)addNotification(post.authorId,state.activeId,"like",post.id);
       save(); render();
     }
     if (action === "comment") {
       if (!requireAccount()) return;
       const post = state.posts.find(p => p.id === actionButton.closest("[data-post]")?.dataset.post); if (!post) return;
       const text = prompt("Escribe tu respuesta:"); if (!text?.trim()) return;
-      post.comments ||= []; post.comments.push({ id:uid(), authorId:state.activeId, authorName:active().name, text:text.trim() });
+      post.comments ||= []; post.comments.push({ id:uid(), authorId:state.activeId, authorName:active().name, text:text.trim() }); addNotification(post.authorId,state.activeId,"comment",post.id);
       save(); render();
     }
     if (action === "delete") {
@@ -294,7 +314,7 @@
   document.addEventListener("submit", e => {
     if (e.target.id === "create-account-form") { e.preventDefault(); createAccount(e.target); }
     if (e.target.id === "quick-post") { e.preventDefault(); createPost(e.target); }
-    if (e.target.matches("[data-comment-form]")) { e.preventDefault(); if(!requireAccount()) return; const post=state.posts.find(p=>p.id===e.target.dataset.commentForm), text=e.target.elements.comment.value.trim(); if(post&&text){post.comments||=[];post.comments.push({id:uid(),authorId:state.activeId,authorName:active().name,text,replies:[]});save();render();} }
+    if (e.target.matches("[data-comment-form]")) { e.preventDefault(); if(!requireAccount()) return; const post=state.posts.find(p=>p.id===e.target.dataset.commentForm), text=e.target.elements.comment.value.trim(); if(post&&text){post.comments||=[];post.comments.push({id:uid(),authorId:state.activeId,authorName:active().name,text,replies:[]});addNotification(post.authorId,state.activeId,"comment",post.id);save();render();} }
     if (e.target.id === "message-form") { e.preventDefault(); const text=String(new FormData(e.target).get("message")||"").trim(); if(text&&selectedChat){state.messages.push({id:uid(),fromId:state.activeId,toId:selectedChat,text,createdAt:Date.now(),read:false});save();renderMessages();} }
     if (e.target.id === "profile-form") { e.preventDefault(); saveProfile(e.target); }
     if (e.target.id === "folder-form") { e.preventDefault(); const name=String(new FormData(e.target).get("folder")||"").trim(); if(name){state.folders=[...new Set([...(state.folders||[]),name])];save();renderIdentityManager();} }
@@ -320,6 +340,7 @@
   });
   document.addEventListener("change", async e => {
     if (e.target.id === "import-file" && e.target.files[0]) importData(e.target.files[0]);
+    if (e.target.id==="home-filter") { homeFilter=e.target.value; renderHome(); }
     if (e.target.id==="search-sort" && $("#global-search")?.value.trim()) { $("#global-search").dispatchEvent(new Event("input",{bubbles:true})); }
     if (e.target.matches("[data-folder-account]")) { const a=state.accounts.find(x=>x.id===e.target.dataset.folderAccount); if(a){a.folder=e.target.value;state.folders=[...new Set([...(state.folders||[]),e.target.value])];save();renderIdentityManager();} }
     if (e.target.id === "post-media" && e.target.files[0]) { try { pendingMedia=await readLocalFile(e.target.files[0]); const box=$("#media-preview"); box.innerHTML=pendingMedia.type.startsWith("video/")?`<video controls src="${pendingMedia.data}"></video>`:`<img src="${pendingMedia.data}" alt="Vista previa">`; notify("Archivo adjunto listo."); } catch(err) { notify(err.message); e.target.value=""; } }
