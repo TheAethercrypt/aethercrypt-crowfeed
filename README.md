@@ -1,22 +1,37 @@
-# The Aethercrypt: Crowfeed — Identity Update v1.5
+# The Aethercrypt: Crowfeed — v2.0 Archive Update
 
-## Abrir el proyecto
-1. Descomprime el ZIP.
-2. Abre la carpeta en Visual Studio Code.
-3. Instala Live Server (Ritwick Dey).
-4. Clic derecho en `index.html` → Open with Live Server.
+Crowfeed is a **local social-network simulator** for fictional identities and roleplay. It does not publish to the Internet and does not connect to real social accounts.
 
-## Novedades
-- Adjuntar imágenes y vídeos a publicaciones.
-- Subir avatar y banner desde el dispositivo.
-- Tipografías y redondez de tarjetas personalizables.
-- Emojis rápidos, hashtags y menciones visuales.
-- Fijar y desfijar publicaciones en el perfil.
-- Comentarios y respuestas a comentarios en hilos.
-- Mensajes privados simulados entre identidades del mismo navegador.
-- Copias de seguridad JSON.
+## Run locally
 
-## Límites
-Es un simulador local, no una red social online. Las conversaciones solo existen entre personajes creados en este navegador. “Público” significa visible dentro del simulador; “privado” solo se oculta en la interfaz a las otras identidades. No es seguridad real frente a alguien con acceso al navegador.
+1. Extract the ZIP.
+2. Open the `aethercrypt-crowfeed` folder in Visual Studio Code.
+3. Install the **Live Server** extension (Ritwick Dey), if needed.
+4. Right-click `index.html` and choose **Open with Live Server**.
 
-Los datos se guardan en localStorage, que tiene un límite reducido. Las imágenes se comprimen automáticamente. Los vídeos deben pesar como máximo 1,5 MB. Exporta copias de seguridad con frecuencia y no guardes información sensible.
+You can also open `index.html` directly, but Live Server is recommended for the service worker/PWA features.
+
+## v2.0 features
+
+- Identity manager with search, custom folders, and moving identities between folders.
+- Explore with **Follow / Following**, mute/unmute, and search for accounts, posts, hashtags, and mentions.
+- Search result sorting by newest, oldest, or likes.
+- System customization separated from profile editing.
+- Profile editing is available from **My Profile → Edit Profile**, including manual follower/following totals, avatar, banner, biography, and profile color.
+- Edit your own posts' text, publication date/time, and displayed like count.
+- Click profile pictures to view the full image.
+- Show or hide comments per post; commenters and replies display their identity avatars.
+- Bookmarks and saved-posts view, plus per-identity drafts.
+- Pinned posts, local media uploads, emoji, hashtags, and simulated private messages.
+- Import/export JSON backups.
+- Custom Aethercrypt favicon and updated PWA cache.
+
+## Data and privacy notes
+
+- All accounts, posts, folders, follows, messages, bookmarks, drafts, and settings are stored in the browser's local storage.
+- “Public” means visible inside this local simulator, not publicly accessible on the Internet.
+- Follows, follower counts, likes, and messages are simulated. Manual follower/following totals and manual post like counts are display controls, not real network statistics.
+- Clearing browser data can erase Crowfeed. Export backups regularly, especially before replacing files or moving to another device.
+- The service worker may keep an older cached version briefly. After updating, reload with **Ctrl + F5**; if necessary, clear the site's cached data in the browser.
+
+**The Aethercrypt · Worlds forgotten. Stories eternal.**

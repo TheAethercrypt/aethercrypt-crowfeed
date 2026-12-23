@@ -4,7 +4,7 @@
   const $ = (s, root = document) => root.querySelector(s);
   const esc = (v = "") => String(v).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const defaultState = () => ({ activeId: null, accounts: [], posts: [], messages: [], theme: { bg:"#09070c", panel:"#120d15", accent:"#bd668d", text:"#f0e8ee", font:"DM Sans", radius:17 } });
+  const defaultState = () => ({ activeId: null, accounts: [], posts: [], messages: [], theme: { bg:"#09070c", panel:"#120d15", accent:"#bd668d", text:"#f0e8ee", font:"DM Sans", radius:17 }, folders:["Unsorted"] });
   let state = load();
   let currentView = "home";
   let toastTimer;
@@ -15,7 +15,7 @@
     try {
       const current = localStorage.getItem(KEY) || localStorage.getItem("aethercrypt_crowfeed_v1") || "{}";
       const data = JSON.parse(current);
-      return { ...defaultState(), ...data, messages:data.messages || [], theme:{...defaultState().theme, ...(data.theme || {})} };
+      return { ...defaultState(), ...data, messages:data.messages || [], folders:data.folders || ["Unsorted"], accounts:(data.accounts||[]).map(a=>({...a, folder:a.folder||"Unsorted", followersCount:a.followersCount ?? (a.followers||[]).length, followingCount:a.followingCount ?? (a.following||[]).length})), posts:(data.posts||[]).map(p=>({...p, commentsVisible:p.commentsVisible !== false, manualLikes:p.manualLikes ?? null})) , theme:{...defaultState().theme, ...(data.theme || {})} };
     } catch { return defaultState(); }
   }
   function save() {
@@ -40,7 +40,7 @@
   }
   function avatarMarkup(account, cls = "avatar") {
     const style = account.avatar ? `style="background-image:url('${esc(account.avatar)}');"` : "";
-    return `<div class="${cls}" ${style}>${account.avatar ? "" : esc((account.name || "?").slice(0,1).toUpperCase())}</div>`;
+    return `<button type="button" class="${cls} avatar-open" data-action="view-avatar" data-src="${esc(account.avatar || "")}" data-name="${esc(account.name || "Cuenta")}" ${style}>${account.avatar ? "" : esc((account.name || "?").slice(0,1).toUpperCase())}</button>`;
   }
   function updateAccountBar() {
     const a = active();
@@ -59,22 +59,23 @@
     return `<header class="view-header"><h1>${title}</h1><p>${subtitle}</p></header>`;
   }
   function visiblePosts() {
-    return state.posts.filter(p => p.visibility === "public" || p.authorId === state.activeId);
+    const me=active();
+    return state.posts.filter(p => (p.visibility === "public" || p.authorId === state.activeId) && (p.authorId===state.activeId || !me?.muted?.includes(p.authorId)) && (!me?.following?.length || p.authorId===state.activeId || me.following.includes(p.authorId)));
   }
   function formatPostText(text) {
     return esc(text).replace(/(^|\s)#([a-zA-Z0-9_]+)/g, '$1<span class="hashtag">#$2</span>')
       .replace(/(^|\s)@([a-zA-Z0-9_]+)/g, '$1<span class="mention">@$2</span>');
   }
   function commentMarkup(post, c) {
-    const author = state.accounts.find(a => a.id === c.authorId);
-    return `<div class="comment"><div class="comment-body"><div class="post-meta"><strong>${esc(c.authorName || author?.name || "Cuenta")}</strong><span>@${esc(author?.handle || "unknown")}</span></div><div class="comment-text">${formatPostText(c.text)}</div><button class="text-action" data-action="reply-comment" data-post="${esc(post.id)}" data-comment="${esc(c.id)}">Responder</button>${(c.replies || []).map(r => `<div class="comment-reply"><b>${esc(r.authorName)}</b> <span>@${esc(state.accounts.find(a=>a.id===r.authorId)?.handle || "unknown")}</span><div>${formatPostText(r.text)}</div></div>`).join("")}</div></div>`;
+    const author = state.accounts.find(a => a.id === c.authorId) || {name:c.authorName||"Cuenta",handle:"unknown",avatar:""};
+    return `<div class="comment">${avatarMarkup(author,"avatar comment-avatar")}<div class="comment-body"><div class="post-meta"><strong>${esc(c.authorName || author.name)}</strong><span>@${esc(author.handle)}</span></div><div class="comment-text">${formatPostText(c.text)}</div><button class="text-action" data-action="reply-comment" data-post="${esc(post.id)}" data-comment="${esc(c.id)}">Responder</button>${(c.replies || []).map(r => {const ra=state.accounts.find(a=>a.id===r.authorId)||{name:r.authorName||"Cuenta",handle:"unknown",avatar:""};return `<div class="comment-reply">${avatarMarkup(ra,"avatar reply-avatar")}<div><b>${esc(r.authorName||ra.name)}</b> <span>@${esc(ra.handle)}</span><div>${formatPostText(r.text)}</div></div></div>`;}).join("")}</div></div>`;
   }
   function postCard(post) {
     const author = state.accounts.find(a => a.id === post.authorId);
     if (!author) return "";
-    const liked = (post.likes || []).includes(state.activeId);
-    const isOwn = post.authorId === state.activeId;
+    const liked = (post.likes || []).includes(state.activeId), isOwn = post.authorId === state.activeId, bookmarked=(active()?.savedPosts||[]).includes(post.id);
     const media = post.media ? (post.media.type.startsWith("video/") ? `<video class="post-media" controls src="${post.media.data}"></video>` : `<img class="post-media" src="${post.media.data}" alt="Archivo adjunto">`) : "";
+    const likesCount = post.manualLikes === null || post.manualLikes === undefined ? (post.likes?.length || 0) : Number(post.manualLikes);
     return `<article class="post ${post.pinned ? "pinned-post" : ""}" data-post="${esc(post.id)}">
       ${avatarMarkup(author)}<div class="post-main">
         ${post.pinned ? '<div class="pinned-label">⌁ PUBLICACIÓN FIJADA</div>' : ""}
@@ -82,8 +83,8 @@
         <div class="post-text">${formatPostText(post.text)}</div>${media}
         ${(post.tags || []).length ? `<div class="tag-row">${post.tags.map(t=>`<span>#${esc(t)}</span>`).join("")}</div>` : ""}
         <span class="post-visibility">${post.visibility === "private" ? "◉ Solo esta cuenta" : "✧ Público en este simulador"}</span>
-        <div class="post-actions"><button data-action="like" class="${liked ? "liked" : ""}">♡ ${post.likes?.length || 0}</button><button data-action="focus-comments">◌ ${post.comments?.length || 0} Comentarios</button>${isOwn ? `<button data-action="pin">${post.pinned ? "Desfijar" : "Fijar"}</button><button data-action="delete">Eliminar</button>` : ""}</div>
-        <div class="comments">${(post.comments || []).map(c => commentMarkup(post,c)).join("")}<form class="comment-form" data-comment-form="${esc(post.id)}"><input name="comment" maxlength="400" placeholder="Escribe una respuesta…" required><button class="small-button">Responder</button></form></div>
+        <div class="post-actions"><button data-action="like" class="${liked ? "liked" : ""}">♡ ${likesCount}</button><button data-action="bookmark" class="${bookmarked?"liked":""}">${bookmarked?"◆ Guardado":"◇ Guardar"}</button><button data-action="toggle-comments">${post.commentsVisible === false ? "Mostrar comentarios" : `◌ ${post.comments?.length || 0} Comentarios`}</button>${isOwn ? `<button data-action="pin">${post.pinned ? "Desfijar" : "Fijar"}</button><button data-action="edit-post">Editar</button><button data-action="delete">Eliminar</button>` : ""}</div>
+        ${post.commentsVisible === false ? '<div class="comments-hidden">Los comentarios están ocultos. <button data-action="toggle-comments">Mostrar</button></div>' : `<div class="comments">${(post.comments || []).map(c => commentMarkup(post,c)).join("")}<form class="comment-form" data-comment-form="${esc(post.id)}"><input name="comment" maxlength="400" placeholder="Escribe una respuesta…" required><button class="small-button">Responder</button></form></div>`}
       </div></article>`;
   }
   function renderHome() {
@@ -91,67 +92,43 @@
     $("#view-root").innerHTML = `${header("Inicio", "Las voces de tu pequeño universo.")}${active() ? `
       <form class="composer" id="quick-post">
         ${avatarMarkup(active())}
-        <div class="composer-body"><textarea name="text" maxlength="1500" placeholder="¿Qué está pensando tu personaje? Usa #etiquetas y emojis ✦"></textarea><div id="media-preview" class="media-preview"></div>
-          <div class="composer-bottom"><div class="composer-tools"><label class="tool-label" title="Adjuntar imagen o vídeo">▧<input id="post-media" type="file" accept="image/*,video/mp4,video/webm" hidden></label><button type="button" class="tool-button" data-action="emoji">☺ Emoji</button><select name="visibility" aria-label="Visibilidad"><option value="public">Público</option><option value="private">Privado · solo esta cuenta</option></select></div><button class="small-button">Publicar</button></div><div class="emoji-tray" id="emoji-tray" hidden><button type="button" data-emoji="✨">✨</button><button type="button" data-emoji="🖤">🖤</button><button type="button" data-emoji="🌙">🌙</button><button type="button" data-emoji="🕯️">🕯️</button><button type="button" data-emoji="🦇">🦇</button><button type="button" data-emoji="🥀">🥀</button><button type="button" data-emoji="💀">💀</button><button type="button" data-emoji="⭐">⭐</button><button type="button" data-emoji="🔮">🔮</button></div>
+        <div class="composer-body"><textarea name="text" maxlength="1500" placeholder="¿Qué está pensando tu personaje? Usa #etiquetas y emojis ✦">${esc(active().draft||"")}</textarea><div id="media-preview" class="media-preview"></div>
+          <div class="composer-bottom"><div class="composer-tools"><label class="tool-label" title="Adjuntar imagen o vídeo">▧<input id="post-media" type="file" accept="image/*,video/mp4,video/webm" hidden></label><button type="button" class="tool-button" data-action="emoji">☺ Emoji</button><select name="visibility" aria-label="Visibilidad"><option value="public">Público</option><option value="private">Privado · solo esta cuenta</option></select></div><div class="composer-submit-actions"><button type="button" class="tool-button" data-action="save-draft">Guardar borrador</button><button class="small-button">Publicar</button></div></div><div class="emoji-tray" id="emoji-tray" hidden><button type="button" data-emoji="✨">✨</button><button type="button" data-emoji="🖤">🖤</button><button type="button" data-emoji="🌙">🌙</button><button type="button" data-emoji="🕯️">🕯️</button><button type="button" data-emoji="🦇">🦇</button><button type="button" data-emoji="🥀">🥀</button><button type="button" data-emoji="💀">💀</button><button type="button" data-emoji="⭐">⭐</button><button type="button" data-emoji="🔮">🔮</button></div>
         </div>
       </form>` : `<div class="empty-state"><div class="big-symbol">✧</div><h2>Tu historia empieza aquí</h2><p>Crea tu primera identidad para comenzar.</p><button class="small-button" data-action="new-account">Crear cuenta</button></div>`}
       <div id="feed">${posts.length ? posts.map(postCard).join("") : `<div class="empty-state"><div class="big-symbol">☾</div><h2>El feed está en silencio</h2><p>Cuando publiques algo, aparecerá aquí.</p></div>`}</div>`;
   }
   function renderProfile() {
     if (!requireAccount()) return;
-    const a = active(), ownPosts = state.posts.filter(p => p.authorId === a.id).sort((x,y) => y.createdAt-x.createdAt);
-    const banner = a.banner ? `style="background-image:url('${esc(a.banner)}')"` : `style="background-color:${esc(a.color || "#42243b")}"`;
-    $("#view-root").innerHTML = `${header("Mi perfil", "La identidad que estás utilizando ahora.")}<div class="profile-banner" ${banner}></div>
-      <section class="profile-info"><div class="profile-top">${avatarMarkup(a,"avatar profile-avatar")}<button class="secondary-button" data-view="settings">Editar perfil</button></div>
-      <h2>${esc(a.name)}</h2><div class="handle">@${esc(a.handle)}</div><p class="bio">${esc(a.bio || "Este personaje todavía no ha escrito su biografía.")}</p>
-      <div class="profile-stats"><span><b>${ownPosts.length}</b> publicaciones</span><span><b>${a.following?.length || 0}</b> siguiendo</span><span><b>${a.followers?.length || 0}</b> seguidores</span></div></section>
-      ${ownPosts.length ? ownPosts.map(postCard).join("") : `<div class="empty-state"><h2>Una página en blanco</h2><p>Las publicaciones de esta identidad aparecerán aquí.</p></div>`}`;
+    const a=active(), ownPosts=state.posts.filter(p=>p.authorId===a.id).sort((x,y)=>y.createdAt-x.createdAt);
+    const banner=a.banner?`style="background-image:url('${esc(a.banner)}')"`:`style="background-color:${esc(a.color||"#42243b")}"`;
+    const followers=a.followersCount ?? (a.followers||[]).length, following=a.followingCount ?? (a.following||[]).length;
+    $("#view-root").innerHTML=`${header("Mi perfil","La identidad que estás utilizando ahora.")}<div class="profile-banner" ${banner}></div><section class="profile-info"><div class="profile-top">${avatarMarkup(a,"avatar profile-avatar")}<button class="secondary-button" data-action="edit-profile">Editar perfil</button></div><h2>${esc(a.name)}</h2><div class="handle">@${esc(a.handle)}</div><p class="bio">${esc(a.bio||"Este personaje todavía no ha escrito su biografía.")}</p><div class="profile-stats"><span><b>${ownPosts.length}</b> publicaciones</span><span><b>${following}</b> siguiendo</span><span><b>${followers}</b> seguidores</span></div></section>${ownPosts.length?ownPosts.map(postCard).join(""):`<div class="empty-state"><h2>Una página en blanco</h2><p>Las publicaciones de esta identidad aparecerán aquí.</p></div>`}`;
   }
   function renderExplore() {
-    const accounts = state.accounts.filter(a => a.id !== state.activeId);
-    $("#view-root").innerHTML = `${header("Explorar", "Descubre las identidades que has creado.")}<div class="explore-wrap">
-      <input id="account-search" class="search-box" placeholder="Buscar personajes por nombre o @usuario…">
-      <div id="account-results">${accountCards(accounts)}</div>
-      <p class="small-muted">Explorar muestra las cuentas guardadas en este navegador. No busca usuarios de Internet.</p></div>`;
+    const accounts=state.accounts.filter(a=>a.id!==state.activeId);
+    const allPosts=state.posts.filter(p=>p.visibility==="public");
+    $("#view-root").innerHTML=`${header("Explorar","Busca identidades, publicaciones, hashtags y menciones.")}<div class="explore-wrap"><input id="global-search" class="search-box" placeholder="Buscar cuentas, publicaciones, #hashtags o @usuarios…"><div class="search-controls"><label>Ordenar publicaciones <select id="search-sort"><option value="new">Más recientes</option><option value="old">Más antiguas</option><option value="likes">Más populares</option></select></label></div><div id="global-results"><h3 class="section-mini-title">Identidades</h3>${accountCards(accounts)}<h3 class="section-mini-title">Publicaciones recientes</h3>${allPosts.sort((a,b)=>b.createdAt-a.createdAt).slice(0,8).map(postCard).join("")}</div><p class="small-muted">Explorar solo busca dentro de las identidades y publicaciones guardadas en este navegador.</p></div>`;
   }
   function accountCards(accounts) {
-    return accounts.map(a => `<div class="post account-result" style="border:1px solid var(--line);border-radius:13px;margin-bottom:10px">
-      ${avatarMarkup(a)}<div class="post-main"><div class="post-meta"><strong>${esc(a.name)}</strong><span>@${esc(a.handle)}</span></div><p class="small-muted">${esc(a.bio || "Sin biografía")}</p></div>
-      <button class="secondary-button" data-action="switch" data-id="${esc(a.id)}">Usar</button></div>`).join("") || `<div class="empty-state"><h2>Aún no hay otras identidades</h2><p>Crea varias cuentas para poblar tu universo.</p></div>`;
+    return accounts.map(a=>{const following=active()?.following?.includes(a.id);return `<div class="post account-result">${avatarMarkup(a)}<div class="post-main"><div class="post-meta"><strong>${esc(a.name)}</strong><span>@${esc(a.handle)}</span></div><p class="small-muted">${esc(a.bio||"Sin biografía")}</p></div><div class="account-card-actions"><button class="secondary-button" data-action="follow" data-id="${esc(a.id)}">${following?"Siguiendo":"Seguir"}</button><button class="text-action" data-action="mute" data-id="${esc(a.id)}">${active()?.muted?.includes(a.id)?"Mostrar":"Silenciar"}</button></div></div>`;}).join("")||`<div class="empty-state"><h2>Aún no hay otras identidades</h2><p>Crea varias cuentas para poblar tu universo.</p></div>`;
   }
   function renderSettings() {
-    if (!requireAccount()) return;
-    const a = active(), t = state.theme;
-    $("#view-root").innerHTML = `${header("Personalización", "Modifica tu identidad y la apariencia de Crowfeed.")}
-    <div class="settings-wrap">
-      <section class="settings-section"><h3>Identidad del personaje</h3><p>Los cambios se guardan automáticamente en este navegador al pulsar guardar.</p>
-        <form id="profile-form">
-          <div class="field"><label>Nombre visible</label><input name="name" maxlength="40" required value="${esc(a.name)}"></div>
-          <div class="field"><label>Nombre de usuario (sin @)</label><input name="handle" maxlength="24" pattern="[A-Za-z0-9_]+" required value="${esc(a.handle)}"></div>
-          <div class="field"><label>Biografía</label><textarea name="bio" maxlength="240">${esc(a.bio || "")}</textarea></div>
-          <div class="form-row"><div class="field"><label>Avatar desde tu dispositivo</label><input name="avatarFile" type="file" accept="image/*"></div><div class="field"><label>Banner desde tu dispositivo</label><input name="bannerFile" type="file" accept="image/*"></div></div><div class="field"><label>O URL de avatar (opcional)</label><input name="avatarUrl" type="url" placeholder="https://…" value="${esc(a.avatar?.startsWith("data:") ? "" : a.avatar || "")}"></div><div class="field"><label>O URL de banner (opcional)</label><input name="bannerUrl" type="url" placeholder="https://…" value="${esc(a.banner?.startsWith("data:") ? "" : a.banner || "")}"></div>
-          <div class="field"><label>Color del perfil</label><input name="color" type="color" value="${esc(a.color || "#42243b")}"></div>
-          <button class="small-button">Guardar perfil</button>
-        </form>
-      </section>
-      <section class="settings-section"><h3>Apariencia de Crowfeed</h3><p>Personaliza los colores generales de la interfaz.</p>
-        <form id="theme-form">
-          <div class="form-row"><div class="field"><label>Fondo</label><input name="bg" type="color" value="${esc(t.bg)}"></div><div class="field"><label>Paneles</label><input name="panel" type="color" value="${esc(t.panel)}"></div></div>
-          <div class="form-row"><div class="field"><label>Color de acento</label><input name="accent" type="color" value="${esc(t.accent)}"></div><div class="field"><label>Color del texto</label><input name="text" type="color" value="${esc(t.text)}"></div></div><div class="form-row"><div class="field"><label>Tipografía</label><select name="font">${["DM Sans","Georgia","Arial","Trebuchet MS","Courier New","Verdana","Times New Roman"].map(f=>`<option ${t.font===f?"selected":""}>${f}</option>`).join("")}</select></div><div class="field"><label>Redondez de tarjetas</label><input name="radius" type="range" min="8" max="28" value="${esc(t.radius || 17)}"></div></div>
-          <button class="small-button">Aplicar tema</button> <button type="button" class="secondary-button" data-action="reset-theme">Restaurar</button>
-        </form>
-      </section>
-      <section class="settings-section"><h3>Gestión de identidades</h3><p>Puedes crear tantas cuentas ficticias como quieras dentro del límite de almacenamiento de tu navegador.</p>
-        <button class="secondary-button" data-action="new-account">＋ Crear otra cuenta</button>
-        <button class="secondary-button" data-action="accounts">Cambiar de cuenta</button>
-        <button class="danger-button" data-action="delete-account">Eliminar cuenta actual</button>
-      </section>
-      <section class="settings-section"><h3>Datos y privacidad</h3><p>Los datos viven en el almacenamiento local de este navegador. Exporta una copia de seguridad antes de borrar los datos del navegador o cambiar de dispositivo.</p>
-        <button class="secondary-button" data-action="export">Exportar copia</button>
-        <label class="secondary-button" style="display:inline-block;cursor:pointer">Importar copia<input id="import-file" type="file" accept="application/json" hidden></label>
-        <button class="danger-button" data-action="clear-all">Borrar todos los datos</button>
-      </section>
-    </div>`;
+    const t=state.theme;
+    $("#view-root").innerHTML=`${header("Personalización","Ajusta únicamente la apariencia general de Crowfeed.")}<div class="settings-wrap"><section class="settings-section"><h3>Apariencia del sistema</h3><p>Estos ajustes afectan a toda la aplicación. La personalización de cada personaje está en Mi perfil → Editar perfil.</p><form id="theme-form"><div class="form-row"><div class="field"><label>Fondo</label><input name="bg" type="color" value="${esc(t.bg)}"></div><div class="field"><label>Paneles</label><input name="panel" type="color" value="${esc(t.panel)}"></div></div><div class="form-row"><div class="field"><label>Color de acento</label><input name="accent" type="color" value="${esc(t.accent)}"></div><div class="field"><label>Color del texto</label><input name="text" type="color" value="${esc(t.text)}"></div></div><div class="form-row"><div class="field"><label>Tipografía</label><select name="font">${["DM Sans","Georgia","Arial","Trebuchet MS","Courier New","Verdana","Times New Roman"].map(f=>`<option ${t.font===f?"selected":""}>${f}</option>`).join("")}</select></div><div class="field"><label>Redondez de tarjetas</label><input name="radius" type="range" min="8" max="28" value="${esc(t.radius||17)}"></div></div><button class="small-button">Aplicar tema</button> <button type="button" class="secondary-button" data-action="reset-theme">Restaurar</button></form></section></div>`;
+  }
+  function renderIdentityManager() {
+    const folders=[...new Set(["Unsorted",...(state.folders||[]),...state.accounts.map(a=>a.folder||"Unsorted")])];
+    openModal("Tus identidades",`<div class="identity-tools"><input id="identity-search" class="search-box" placeholder="Buscar identidad por nombre o @usuario…"><form id="folder-form" class="folder-form"><input name="folder" maxlength="30" placeholder="Nombre de nueva carpeta" required><button class="small-button">＋ Carpeta</button></form></div><div id="identity-list">${folders.map(f=>`<section class="identity-folder"><h3>▰ ${esc(f)}</h3>${state.accounts.filter(a=>(a.folder||"Unsorted")===f).map(a=>`<div class="account-option identity-option">${avatarMarkup(a)}<span class="identity-label"><b>${esc(a.name)}</b><small>@${esc(a.handle)}</small></span><select data-folder-account="${esc(a.id)}" aria-label="Mover de carpeta">${folders.map(x=>`<option ${x===f?"selected":""}>${esc(x)}</option>`).join("")}</select><button class="secondary-button" data-action="switch" data-id="${esc(a.id)}">Usar</button></div>`).join("")||'<p class="small-muted">Carpeta vacía.</p>'}</section>`).join("")}<button class="small-button" data-action="new-account">＋ Crear nueva identidad</button><section class="identity-folder"><h3>Datos y privacidad</h3><button class="secondary-button" data-action="export">Exportar copia</button> <label class="secondary-button" style="display:inline-block;cursor:pointer">Importar copia<input id="import-file" type="file" accept="application/json" hidden></label><button class="danger-button" data-action="clear-all">Borrar todos los datos</button></section></div>`);
+  }
+  function openEditProfile() {
+    const a=active(); if(!a)return;
+    openModal("Editar perfil",`<form id="profile-form"><div class="field"><label>Nombre visible</label><input name="name" maxlength="40" required value="${esc(a.name)}"></div><div class="field"><label>Nombre de usuario (sin @)</label><input name="handle" maxlength="24" pattern="[A-Za-z0-9_]+" required value="${esc(a.handle)}"></div><div class="field"><label>Biografía</label><textarea name="bio" maxlength="240">${esc(a.bio||"")}</textarea></div><div class="form-row"><div class="field"><label>Avatar desde tu dispositivo</label><input name="avatarFile" type="file" accept="image/*"></div><div class="field"><label>Banner desde tu dispositivo</label><input name="bannerFile" type="file" accept="image/*"></div></div><div class="field"><label>O URL de avatar</label><input name="avatarUrl" type="url" placeholder="https://…" value="${esc(a.avatar?.startsWith("data:")?"":a.avatar||"")}"></div><div class="field"><label>O URL de banner</label><input name="bannerUrl" type="url" placeholder="https://…" value="${esc(a.banner?.startsWith("data:")?"":a.banner||"")}"></div><div class="field"><label>Color del perfil</label><input name="color" type="color" value="${esc(a.color||"#42243b")}"></div><div class="form-row"><div class="field"><label>Número de seguidores (manual)</label><input name="followersCount" type="number" min="0" max="999999999" value="${Number(a.followersCount??a.followers?.length??0)}"></div><div class="field"><label>Número de seguidos (manual)</label><input name="followingCount" type="number" min="0" max="999999999" value="${Number(a.followingCount??a.following?.length??0)}"></div></div><button class="small-button">Guardar perfil</button></form>`);
+  }
+  function renderSaved() {
+    if(!requireAccount())return;
+    const ids=active().savedPosts||[], posts=ids.map(id=>state.posts.find(p=>p.id===id)).filter(Boolean).sort((a,b)=>b.createdAt-a.createdAt);
+    $("#view-root").innerHTML=`${header("Guardados","Publicaciones que has querido conservar.")}${posts.length?posts.map(postCard).join(""):`<div class="empty-state"><h2>Tu archivo está vacío</h2><p>Guarda publicaciones con el icono ◇ para encontrarlas aquí.</p></div>`}`;
   }
   function renderMessages() {
     if (!requireAccount()) return;
@@ -168,6 +145,7 @@
     applyTheme(); updateAccountBar();
     if (currentView === "home") renderHome();
     if (currentView === "profile") renderProfile();
+    if (currentView === "saved") renderSaved();
     if (currentView === "explore") renderExplore();
     if (currentView === "settings") renderSettings();
     if (currentView === "messages") renderMessages();
@@ -180,6 +158,9 @@
   }
   function closeModal() { $("#modal-root").innerHTML = ""; }
   function openAccountModal(force = false) {
+    renderIdentityManager();
+    if (force) $("#modal-root .modal").dataset.force = "true";
+    return;
     const accounts = state.accounts;
     openModal("Tus identidades", `<p class="small-muted">Cambia de personaje o crea uno nuevo. Cada identidad conserva su propio perfil.</p>
       <div class="account-list">${accounts.map(a => `<button class="account-option" data-action="switch" data-id="${esc(a.id)}">${avatarMarkup(a)}<b>${esc(a.name)}</b><span>@${esc(a.handle)}</span></button>`).join("") || `<p class="small-muted">Todavía no has creado ninguna cuenta.</p>`}</div>
@@ -202,7 +183,7 @@
     const fd = new FormData(form), name = String(fd.get("name") || "").trim(), handle = String(fd.get("handle") || "").trim().replace(/^@/,"");
     if (!name || !/^[A-Za-z0-9_]+$/.test(handle)) return notify("Revisa el nombre y el usuario.");
     if (!uniqueHandle(handle)) return notify("Ese nombre de usuario ya está ocupado en este navegador.");
-    const a = { id:uid(), name, handle, bio:String(fd.get("bio") || "").trim(), avatar:"", banner:"", color:"#42243b", followers:[], following:[], createdAt:Date.now() };
+    const a = { id:uid(), name, handle, bio:String(fd.get("bio") || "").trim(), avatar:"", banner:"", color:"#42243b", followers:[], following:[], followersCount:0, followingCount:0, folder:"Unsorted", createdAt:Date.now() };
     state.accounts.push(a); state.activeId = a.id; save(); closeModal(); setView("home"); notify("Nueva identidad creada.");
   }
   function createPost(form) {
@@ -210,7 +191,7 @@
     if (!text && !pendingMedia) return notify("Escribe algo o adjunta un archivo.");
     const tags = [...text.matchAll(/#([a-zA-Z0-9_]+)/g)].map(m=>m[1]);
     state.posts.push({ id:uid(), authorId:state.activeId, text, media:pendingMedia, tags, visibility:fd.get("visibility") === "private" ? "private" : "public", createdAt:Date.now(), likes:[], comments:[], pinned:false });
-    pendingMedia=null; save(); render(); notify("Publicación creada.");
+    pendingMedia=null; if(active()) active().draft=""; save(); render(); notify("Publicación creada.");
   }
   function readLocalFile(file, maxSize=1200, quality=.78) {
     return new Promise((resolve,reject)=>{
@@ -229,8 +210,8 @@
     try {
       const avatar=fd.get("avatarFile")?.size ? await readLocalFile(fd.get("avatarFile"),600,.75) : null;
       const banner=fd.get("bannerFile")?.size ? await readLocalFile(fd.get("bannerFile"),1400,.78) : null;
-      Object.assign(a,{name,handle,bio:String(fd.get("bio")||"").trim(),avatar:avatar?.data||String(fd.get("avatarUrl")||"").trim()||a.avatar,banner:banner?.data||String(fd.get("bannerUrl")||"").trim()||a.banner,color:String(fd.get("color"))});
-      save(); renderSettings(); notify("Perfil actualizado.");
+      Object.assign(a,{name,handle,bio:String(fd.get("bio")||"").trim(),avatar:avatar?.data||String(fd.get("avatarUrl")||"").trim()||a.avatar,banner:banner?.data||String(fd.get("bannerUrl")||"").trim()||a.banner,color:String(fd.get("color")),followersCount:Math.max(0,Number(fd.get("followersCount")||0)),followingCount:Math.max(0,Number(fd.get("followingCount")||0))});
+      save(); closeModal(); renderProfile(); notify("Perfil actualizado.");
     } catch(err) { notify(err.message || "No se pudo cargar el archivo."); }
   }
   function exportData() {
@@ -259,7 +240,15 @@
     const action = actionButton.dataset.action;
     if (action === "close-modal") closeModal();
     if (action === "new-account") openCreateAccount();
-    if (action === "accounts") openAccountModal();
+    if (action === "accounts") renderIdentityManager();
+    if (action === "edit-profile") openEditProfile();
+    if (action === "view-avatar") { const src=actionButton.dataset.src; if(src) openModal(actionButton.dataset.name||"Avatar",`<img class="avatar-lightbox" src="${src}" alt="Avatar ampliado">`); }
+    if (action === "bookmark") { if(!requireAccount())return; const postId=actionButton.closest("[data-post]")?.dataset.post, me=active(); me.savedPosts||=[]; me.savedPosts=me.savedPosts.includes(postId)?me.savedPosts.filter(x=>x!==postId):[...me.savedPosts,postId]; save(); render(); }
+    if (action === "save-draft") { if(!requireAccount())return; active().draft=$("#quick-post textarea")?.value||""; save(); notify("Borrador guardado en esta identidad."); }
+    if (action === "mute") { if(!requireAccount())return; const id=actionButton.dataset.id, me=active(); me.muted||=[]; me.muted=me.muted.includes(id)?me.muted.filter(x=>x!==id):[...me.muted,id]; save(); renderExplore(); }
+    if (action === "follow") { if(!requireAccount()) return; const target=actionButton.dataset.id, me=active(); me.following||=[]; me.following=me.following.includes(target)?me.following.filter(x=>x!==target):[...me.following,target]; me.followingCount=me.following.length; const other=state.accounts.find(a=>a.id===target); if(other){other.followers||=[];other.followers=me.following.includes(target)?[...new Set([...other.followers,me.id])]:other.followers.filter(x=>x!==me.id);other.followersCount=other.followers.length;} save(); renderExplore(); }
+    if (action === "toggle-comments") { const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post){post.commentsVisible=post.commentsVisible===false;save();render();} }
+    if (action === "edit-post") { const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post){openModal("Editar publicación",`<form id="edit-post-form" data-post-id="${esc(post.id)}"><div class="field"><label>Texto</label><textarea name="text" maxlength="1500">${esc(post.text||"")}</textarea></div><div class="form-row"><div class="field"><label>Fecha y hora</label><input name="datetime" type="datetime-local" value="${new Date(post.createdAt).toISOString().slice(0,16)}" required></div><div class="field"><label>Número de likes</label><input name="likes" type="number" min="0" max="999999999" value="${post.manualLikes??post.likes?.length??0}"></div></div><button class="small-button">Guardar cambios</button></form>`);} }
     if (action === "switch") {
       const account = state.accounts.find(a => a.id === actionButton.dataset.id);
       if (account) { state.activeId = account.id; save(); closeModal(); setView("home"); notify(`Ahora eres ${account.name}.`); }
@@ -287,7 +276,7 @@
     if (action === "like") {
       if (!requireAccount()) return;
       const post = state.posts.find(p => p.id === actionButton.closest("[data-post]")?.dataset.post); if (!post) return;
-      post.likes ||= []; post.likes = post.likes.includes(state.activeId) ? post.likes.filter(id => id !== state.activeId) : [...post.likes, state.activeId];
+      post.likes ||= []; const wasLiked=post.likes.includes(state.activeId); post.likes = wasLiked ? post.likes.filter(id => id !== state.activeId) : [...post.likes, state.activeId]; if(post.manualLikes!==null&&post.manualLikes!==undefined) post.manualLikes=Math.max(0,Number(post.manualLikes)+(wasLiked?-1:1));
       save(); render();
     }
     if (action === "comment") {
@@ -308,6 +297,8 @@
     if (e.target.matches("[data-comment-form]")) { e.preventDefault(); if(!requireAccount()) return; const post=state.posts.find(p=>p.id===e.target.dataset.commentForm), text=e.target.elements.comment.value.trim(); if(post&&text){post.comments||=[];post.comments.push({id:uid(),authorId:state.activeId,authorName:active().name,text,replies:[]});save();render();} }
     if (e.target.id === "message-form") { e.preventDefault(); const text=String(new FormData(e.target).get("message")||"").trim(); if(text&&selectedChat){state.messages.push({id:uid(),fromId:state.activeId,toId:selectedChat,text,createdAt:Date.now(),read:false});save();renderMessages();} }
     if (e.target.id === "profile-form") { e.preventDefault(); saveProfile(e.target); }
+    if (e.target.id === "folder-form") { e.preventDefault(); const name=String(new FormData(e.target).get("folder")||"").trim(); if(name){state.folders=[...new Set([...(state.folders||[]),name])];save();renderIdentityManager();} }
+    if (e.target.id === "edit-post-form") { e.preventDefault(); const fd=new FormData(e.target), post=state.posts.find(p=>p.id===e.target.dataset.postId); if(post){post.text=String(fd.get("text")||"").trim();post.createdAt=new Date(fd.get("datetime")).getTime();post.manualLikes=Math.max(0,Number(fd.get("likes")||0));save();closeModal();render();notify("Publicación actualizada.");} }
     if (e.target.id === "theme-form") {
       e.preventDefault(); const fd = new FormData(e.target);
       state.theme = { bg:fd.get("bg"), panel:fd.get("panel"), accent:fd.get("accent"), text:fd.get("text"), font:fd.get("font"), radius:fd.get("radius") };
@@ -315,13 +306,22 @@
     }
   });
   document.addEventListener("input", e => {
-    if (e.target.id === "account-search") {
-      const q = e.target.value.toLowerCase();
-      $("#account-results").innerHTML = accountCards(state.accounts.filter(a => a.id !== state.activeId && (`${a.name} ${a.handle}`.toLowerCase().includes(q))));
+    if(e.target.id==="global-search"){
+      const q=e.target.value.trim().toLowerCase(), results=$("#global-results"); if(!results)return;
+      if(!q){renderExplore();return;}
+      const accounts=state.accounts.filter(a=>a.id!==state.activeId&&(`${a.name} @${a.handle} ${a.bio||""}`).toLowerCase().includes(q));
+      const posts=state.posts.filter(p=>p.visibility==="public"&&(`${p.text||""} ${(p.tags||[]).join(" ")} ${state.accounts.find(a=>a.id===p.authorId)?.handle||""}`).toLowerCase().includes(q)); const sort=$("#search-sort")?.value||"new"; posts.sort((a,b)=>sort==="old"?a.createdAt-b.createdAt:sort==="likes"?(Number(b.manualLikes??b.likes?.length??0)-Number(a.manualLikes??a.likes?.length??0)):b.createdAt-a.createdAt);
+      results.innerHTML=`<h3 class="section-mini-title">Identidades (${accounts.length})</h3>${accountCards(accounts)}<h3 class="section-mini-title">Publicaciones (${posts.length})</h3>${posts.map(postCard).join("")||'<p class="small-muted">No se encontraron publicaciones.</p>'}`;
+    }
+    if(e.target.id==="identity-search"){
+      const q=e.target.value.toLowerCase(); document.querySelectorAll(".identity-option").forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q));
+      document.querySelectorAll(".identity-folder").forEach(folder=>{folder.hidden=[...folder.querySelectorAll(".identity-option")].every(row=>row.hidden);});
     }
   });
   document.addEventListener("change", async e => {
     if (e.target.id === "import-file" && e.target.files[0]) importData(e.target.files[0]);
+    if (e.target.id==="search-sort" && $("#global-search")?.value.trim()) { $("#global-search").dispatchEvent(new Event("input",{bubbles:true})); }
+    if (e.target.matches("[data-folder-account]")) { const a=state.accounts.find(x=>x.id===e.target.dataset.folderAccount); if(a){a.folder=e.target.value;state.folders=[...new Set([...(state.folders||[]),e.target.value])];save();renderIdentityManager();} }
     if (e.target.id === "post-media" && e.target.files[0]) { try { pendingMedia=await readLocalFile(e.target.files[0]); const box=$("#media-preview"); box.innerHTML=pendingMedia.type.startsWith("video/")?`<video controls src="${pendingMedia.data}"></video>`:`<img src="${pendingMedia.data}" alt="Vista previa">`; notify("Archivo adjunto listo."); } catch(err) { notify(err.message); e.target.value=""; } }
   });
   document.addEventListener("click", e => { const em=e.target.closest("[data-emoji]"); if(em){const ta=$("#quick-post textarea");if(ta){ta.value+=em.dataset.emoji;ta.focus();}} });
