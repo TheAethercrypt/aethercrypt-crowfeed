@@ -6,7 +6,7 @@
   --danger: #d66b75; --radius: 17px; --font: "DM Sans", sans-serif;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); }
+body { font-size: var(--user-font-size, 14px); margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 a { color: var(--accent-2); text-decoration: none; }
@@ -158,3 +158,24 @@ a { color: var(--accent-2); text-decoration: none; }
 /* Crowfeed v2.3 — organization, conversations, polls and profile tabs */
 .folder-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.folder-heading h3,.folder-heading h4{margin:2px 3px 9px}.folder-heading small{font:400 10px var(--font);color:var(--muted)}.identity-subfolder{margin:9px 0 5px 13px;padding:8px;border-left:2px solid var(--line);border-radius:0 9px 9px 0;background:#130e17}.identity-subfolder h4{font:600 14px "Cormorant Garamond",serif;color:var(--accent-2)}.identity-create-top{width:100%;margin:0 0 5px}.identity-option[hidden],.identity-folder[hidden],.identity-subfolder[hidden]{display:none!important}.identity-option select{min-width:0}.profile-tabs{display:flex;gap:8px;padding:12px 22px;border-bottom:1px solid var(--line)}.profile-tabs button{border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:8px 13px;border-radius:20px;font-size:11px}.profile-tabs button.active{background:#bd668d22;color:var(--accent-2);border-color:var(--accent)}.chat-list-head{display:flex;align-items:center;justify-content:space-between;gap:5px}.chat-list-head h3{margin-right:0}.chat-list-head .small-button{padding:7px 8px;font-size:10px}.chat-contact-icon{width:27px;height:27px;display:grid;place-items:center;flex:0 0 auto;background:var(--panel-2);border:1px solid var(--line);border-radius:50%;color:var(--accent-2)}.conversation-picks{display:grid;gap:7px;margin:12px 0 16px}.conversation-pick{display:flex;align-items:center;gap:9px;padding:9px;border:1px solid var(--line);border-radius:10px;background:#0c0910}.conversation-pick span{flex:1;font-size:12px}.conversation-pick small{display:block;color:var(--muted);font-size:10px}.conversation-pick input{width:17px;height:17px;accent-color:var(--accent)}.mobile-actions{display:flex;align-items:center;gap:10px}.poll-box{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:13px;margin:12px 0;display:grid;gap:8px}.poll-box>b{font-size:13px;margin-bottom:3px}.poll-option{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2);color:var(--text);text-align:left}.poll-option i{position:absolute;inset:0 auto 0 0;background:#bd668d20;pointer-events:none}.poll-option span,.poll-option small{position:relative;z-index:1}.poll-option small{color:var(--muted);font-size:10px;white-space:nowrap}.poll-option.voted{border-color:var(--accent)}.poll-option:disabled{cursor:default;opacity:1}.poll-total{color:var(--muted);font-size:10px}.notification-tools{display:flex;justify-content:flex-end;padding:0 20px 8px}.notification-tools button{font-size:11px}
 @media(max-width:700px){.profile-tabs{padding-left:18px}.identity-subfolder{margin-left:5px}.chat-list-head{align-items:flex-start;flex-direction:column}.chat-list-head h3{margin-bottom:5px}.chat-list-head .small-button{width:100%}.conversation-pick{min-width:0}.mobile-actions{gap:4px}}
+
+/* Crowfeed 2.4 refinements */
+:root{--user-font-size:14px}
+.post-text,.comment-text,.bio,.chat-bubble,.notification-row{font-size:var(--user-font-size)}
+.post-actions{align-items:center;gap:18px;flex-wrap:wrap}
+.post-menu,.comment-menu{position:relative;display:inline-block}
+.post-menu summary,.comment-menu summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:2px 9px;color:var(--accent-2);font-size:18px;line-height:1.1}
+.post-menu summary::-webkit-details-marker,.comment-menu summary::-webkit-details-marker{display:none}
+.post-menu[open] summary,.comment-menu[open] summary{background:var(--panel-2)}
+.post-menu-pop{position:absolute;z-index:8;right:0;top:calc(100% + 6px);min-width:155px;padding:6px;background:#1a121e;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px #0008;display:grid;gap:3px}
+.post-menu-pop button{width:100%;text-align:left;padding:8px 10px;border:0;border-radius:7px;background:transparent;color:var(--text);font-size:11px;cursor:pointer}
+.post-menu-pop button:hover{background:#bd668d22;color:var(--accent-2)}
+.comment-menu{margin-left:7px;vertical-align:middle}.comment-menu summary{font-size:14px;padding:0 7px}
+.identity-tools{position:sticky;top:0;z-index:3;background:var(--panel);padding:4px 0 10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.identity-folder{padding:14px;background:linear-gradient(145deg,#160f1a,#0c0910)}
+.identity-option{background:#17111b;border:1px solid #ffffff0a;border-radius:11px;min-width:0}
+.identity-option .avatar{flex:0 0 38px}.identity-label{flex:1 1 100px}
+.identity-option select{max-width:118px}
+.settings-section .field input[type=range]{width:100%}
+.nav-item[data-view=notifications]{position:relative}
+@media(max-width:700px){.post-menu-pop{right:0}.post-actions{gap:12px}.identity-option{gap:6px}.identity-option select{max-width:100px}}

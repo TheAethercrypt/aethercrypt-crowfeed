@@ -44,7 +44,7 @@ You can also open `index.html` directly, but Live Server is recommended for the 
 - Posts whose author record is missing now remain visible with a fallback author label instead of disappearing.
 
 
-## Crowfeed v2.3 — Archive & Social Update
+## Crowfeed v2.4 — Archive & Social Update
 
 - Identity organizer: folders and nested subfolders, with independent show/hide controls for characters in each level.
 - Create Identity is placed above the folder list for quick access. Identity search checks names, handles, bios, folders and subfolders.
@@ -55,3 +55,14 @@ You can also open `index.html` directly, but Live Server is recommended for the 
 - Polls support two to four options and one vote per identity.
 
 All content remains local to this browser. Group conversations are simulated between identities stored in the same Crowfeed installation; this is not a real-time network service. Export a backup before replacing project files.
+
+
+## Crowfeed v2.4 — Interface & profile refinement
+- Notifications now have a permanent item in the main sidebar.
+- Data & privacy tools moved into Personalization.
+- New identities can be created with avatar, banner, and initial follower/following counts.
+- Biography input has no app-imposed character limit.
+- Post and comment management actions are grouped under a three-dot menu.
+- Post editor supports manual repost counts.
+- Personalization includes adjustable interface font size.
+- Identity folders have refreshed styling and the empty Unsorted folder is hidden.
