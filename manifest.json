@@ -1,7 +1,7 @@
 {
   "name": "The Aethercrypt: Crowfeed",
   "short_name": "Crowfeed",
-  "description": "Crowfeed v2.0 — identidades organizadas, búsqueda avanzada y controles de perfil y publicaciones.",
+  "description": "Crowfeed v2.3 — identidades organizadas, subcarpetas, conversaciones grupales, encuestas y perfiles.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#09070c",

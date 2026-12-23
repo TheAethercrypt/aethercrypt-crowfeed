@@ -37,8 +37,21 @@ You can also open `index.html` directly, but Live Server is recommended for the 
 **The Aethercrypt · Worlds forgotten. Stories eternal.**
 
 
-## Crowfeed 2.2 — Feed & social features
+## Crowfeed 2.3 — Feed & social features
 - Inicio now includes every public post from every identity by default. Private posts remain visible only to their author. Optional filters: all posts, followed identities, or media posts. Muting no longer silently removes posts from the global home feed.
 - Added repost toggles and a local notifications center for likes, comments, follows, and reposts.
 - Added favicon.ico at the site root as well as PNG/SVG variants, with refreshed cache version.
 - Posts whose author record is missing now remain visible with a fallback author label instead of disappearing.
+
+
+## Crowfeed v2.3 — Archive & Social Update
+
+- Identity organizer: folders and nested subfolders, with independent show/hide controls for characters in each level.
+- Create Identity is placed above the folder list for quick access. Identity search checks names, handles, bios, folders and subfolders.
+- Profile biographies no longer have an app-imposed character limit.
+- Messages only list conversations that exist; use “Nueva” to start a direct conversation or select multiple identities to create a group chat.
+- Profile includes a Reposts tab.
+- Notifications are available in the desktop sidebar and mobile header, with a clear-notifications action.
+- Polls support two to four options and one vote per identity.
+
+All content remains local to this browser. Group conversations are simulated between identities stored in the same Crowfeed installation; this is not a real-time network service. Export a backup before replacing project files.
