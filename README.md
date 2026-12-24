@@ -44,7 +44,7 @@ You can also open `index.html` directly, but Live Server is recommended for the 
 - Posts whose author record is missing now remain visible with a fallback author label instead of disappearing.
 
 
-## Crowfeed v2.4 — Archive & Social Update
+## Crowfeed v2.5 — Archive & Social Update
 
 - Identity organizer: folders and nested subfolders, with independent show/hide controls for characters in each level.
 - Create Identity is placed above the folder list for quick access. Identity search checks names, handles, bios, folders and subfolders.
@@ -57,7 +57,7 @@ You can also open `index.html` directly, but Live Server is recommended for the 
 All content remains local to this browser. Group conversations are simulated between identities stored in the same Crowfeed installation; this is not a real-time network service. Export a backup before replacing project files.
 
 
-## Crowfeed v2.4 — Interface & profile refinement
+## Crowfeed v2.5 — Interface & profile refinement
 - Notifications now have a permanent item in the main sidebar.
 - Data & privacy tools moved into Personalization.
 - New identities can be created with avatar, banner, and initial follower/following counts.
@@ -66,3 +66,14 @@ All content remains local to this browser. Group conversations are simulated bet
 - Post editor supports manual repost counts.
 - Personalization includes adjustable interface font size.
 - Identity folders have refreshed styling and the empty Unsorted folder is hidden.
+
+
+## Crowfeed v2.5 — Identity & chat refinement
+
+- Assign a folder and optional subfolder while creating an identity.
+- Reworked sticky identity-manager controls and themed scrollbars/select menus.
+- Conversation list now shows participant avatars, clearer direct/group labels, and a top-level start-conversation button.
+- Individual and group conversations have a three-dot menu to edit, pin/unpin, and delete. Group editing supports changing the name and participants.
+- Pinned conversations remain at the top of the inbox.
+
+The application remains a local browser simulator. Back up your data before replacing files.

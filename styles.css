@@ -179,3 +179,47 @@ a { color: var(--accent-2); text-decoration: none; }
 .settings-section .field input[type=range]{width:100%}
 .nav-item[data-view=notifications]{position:relative}
 @media(max-width:700px){.post-menu-pop{right:0}.post-actions{gap:12px}.identity-option{gap:6px}.identity-option select{max-width:100px}}
+
+/* Crowfeed v2.5 — archive organization, gothic controls and chat tools */
+:root{scrollbar-color:#80506d #100b13;scrollbar-width:thin}
+*{scrollbar-color:#80506d #100b13;scrollbar-width:thin}
+*::-webkit-scrollbar{width:9px;height:9px}
+*::-webkit-scrollbar-track{background:#100b13;border:1px solid #2c1c30;border-radius:20px}
+*::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#9b6383,#58354f);border:2px solid #100b13;border-radius:20px}
+*::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#c17b9f,#80506d)}
+.modal{scrollbar-gutter:stable;scrollbar-color:#80506d #100b13}
+.modal-head{position:sticky;top:-22px;z-index:8;margin:-22px -22px 15px;padding:18px 22px 13px;background:linear-gradient(180deg,#17101b 85%,#17101bF2);border-bottom:1px solid #80506d33}
+.identity-tools{position:sticky;top:48px;z-index:7;margin:0 -8px 12px;padding:10px 8px 12px;background:linear-gradient(180deg,#17101b 94%,#17101beF);border-bottom:1px solid #80506d55;box-shadow:0 10px 16px #05030866}
+.identity-tools input,.identity-tools select,.identity-placement select,.folder-form select{background:#17101d;color:var(--text);border:1px solid #69465f;border-radius:10px;padding:10px;min-height:40px;color-scheme:dark}
+.identity-tools select:focus,.identity-tools input:focus,.identity-placement select:focus,.folder-form select:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+.identity-tools .folder-form{margin:2px 0 0}
+.identity-tools .folder-form select{flex:1;min-width:100px}
+.identity-folder{box-shadow:inset 0 1px #ffffff08,0 8px 20px #0002}
+.identity-subfolder{border:1px solid #67435b55;border-left:3px solid #8e5a79;background:linear-gradient(110deg,#1b1220,#110c15);padding:10px;border-radius:0 11px 11px 0}
+.identity-subfolder .folder-heading h4{margin:2px 3px 8px}
+.identity-placement{margin:14px 0;padding:13px;border:1px solid #69465f66;border-radius:12px;background:linear-gradient(140deg,#1a111d,#100b13)}
+.identity-placement h3{font:600 17px "Cormorant Garamond",serif;color:var(--accent-2);margin:0 0 10px}
+.identity-placement select{width:100%}
+.chat-list{min-width:0}
+.chat-list-head{position:sticky;top:0;z-index:2;background:var(--panel);padding:0 0 12px;border-bottom:1px solid var(--line);margin-bottom:8px;flex-wrap:wrap}
+.chat-list-head h3{width:100%;margin-bottom:2px}
+.chat-list-head .small-button{width:100%;padding:9px 10px;font-size:11px}
+.chat-list-items{display:grid;gap:5px}
+.chat-contact-row{min-width:0}
+.chat-contact{min-width:0;gap:8px;padding:8px;border-color:#ffffff08}
+.chat-contact .chat-list-avatar{width:34px;height:34px;flex:0 0 34px;font-size:12px}
+.chat-contact-copy{flex:1;min-width:0;overflow:hidden}
+.chat-contact-copy b,.chat-contact-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-pin{color:var(--accent-2);font-size:13px}
+.chat-heading{min-width:0}
+.chat-heading-avatar{width:38px;height:38px;flex:0 0 38px}
+.chat-heading-icon{width:38px;height:38px;flex:0 0 38px}
+.chat-heading-copy{flex:1;min-width:0}
+.chat-heading-copy b{overflow-wrap:anywhere}
+.chat-menu{position:relative;margin-left:auto;flex:0 0 auto}
+.chat-menu summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:3px 10px;color:var(--accent-2);font-size:19px;line-height:1}
+.chat-menu summary::-webkit-details-marker{display:none}
+.chat-menu[open] summary{background:var(--panel-2)}
+.chat-menu .post-menu-pop{right:0;top:calc(100% + 6px);min-width:185px}
+.danger-text{color:#e39aaa!important}
+@media(max-width:700px){.messages-layout{grid-template-columns:minmax(125px,34%) minmax(0,1fr)}.chat-list-head .small-button{font-size:10px;padding:8px 4px}.chat-contact{gap:5px;padding:7px 4px}.chat-contact .chat-list-avatar{width:28px;height:28px;flex-basis:28px}.chat-heading{padding:10px}.chat-menu .post-menu-pop{right:0}.identity-tools{top:48px}}

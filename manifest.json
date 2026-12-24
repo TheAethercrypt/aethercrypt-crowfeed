@@ -1,7 +1,7 @@
 {
   "name": "The Aethercrypt: Crowfeed",
   "short_name": "Crowfeed",
-  "description": "Crowfeed v2.4 — notificaciones, perfiles mejorados, menús de publicación y personalización tipográfica.",
+  "description": "Crowfeed v2.5 — notificaciones, perfiles mejorados, menús de publicación y personalización tipográfica.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#09070c",
