@@ -1,7 +1,7 @@
 {
-  "name": "The Aethercrypt: Crowfeed",
-  "short_name": "Crowfeed",
-  "description": "Crowfeed v2.6 — privacidad, conversaciones con imágenes, quote-reposts, timeline y organización anidada.",
+  "name": "The Aethercrypt Crowfeed",
+  "short_name": "The Aethercrypt Crowfeed",
+  "description": "The Aethercrypt Crowfeed v2.9 — a gothic social archive for characters, stories and fictional universes.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#09070c",

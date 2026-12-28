@@ -79,7 +79,7 @@ All content remains local to this browser. Group conversations are simulated bet
 The application remains a local browser simulator. Back up your data before replacing files.
 
 
-## v2.7 — Privacy & Storytelling Update
+## v2.8 — Privacy & Storytelling Update
 
 - Public/private identity setting, with private identity content limited to the active identity and identities it follows. This is a local simulator rule, not server-side security.
 - Nested subfolders, identity placement, folder/subfolder deletion, and custom organization.
@@ -93,8 +93,28 @@ The application remains a local browser simulator. Back up your data before repl
 All content remains local to this browser. Private-account visibility is simulated and must not be treated as real access control.
 
 
-## v2.7 refinements
+## v2.8 refinements
 - Post PNG export now uses active theme colors, includes author/comment avatars, badges, engagement counts, polls, quote previews, and nested replies. Spoiler content remains hidden until revealed.
 - Export dialog supports optional replies and a customizable filename.
 - Added visible fictional-era pills, CW labels, nested inline reply composer with Reply As, Escape-to-close behavior, and safer quote-post handling for private sources.
 - Fixed local datetime formatting for editing posts, poll voting as the selected identity, hashtag indexing in polls/quotes, and scheduled-post refresh after reopening.
+
+
+## v2.8 refinement notes
+- Polls now let each vote select its own Reply As identity.
+- Deleted quoted posts retain a clear tombstone; quoted post cards open the original and author profiles remain clickable.
+- Imported backups are normalized before rendering, with theme and sidebar state refreshed.
+- Desktop sidebars and Who to Follow now have independent gothic scroll areas; suggestion avatars use fixed object-fit image frames.
+- Message unread counts ignore messages authored by the currently active identity and mark messages addressed to it as read.
+- Page title, metadata and PWA name now use “The Aethercrypt Crowfeed”. Google search snippets update after recrawling; indexing is not instantaneous.
+
+
+## v2.9 — PNG export, visual refinement and IndexedDB media
+
+- Fixed PNG export failures caused by cross-origin images: export loads images with anonymous CORS and safely skips remote images that do not grant canvas access, so the PNG itself can still be generated.
+- Increased the export canvas capacity and kept the active theme colors.
+- Added IndexedDB media storage for profile avatars, banners, post attachments, comment attachments and message images. Existing data-URL media is migrated automatically on startup.
+- JSON backups remain portable: export embeds the media back into the backup, and import migrates it into IndexedDB again.
+- Refined the gothic UI, cards, focus states, scrollbars, right sidebar and Who to Follow avatar frames.
+
+**Storage note:** IndexedDB is supported in modern browsers. Use Live Server or a hosted HTTPS origin rather than opening the file directly where possible. If IndexedDB is unavailable, the app keeps the existing local media data and reports the limitation.

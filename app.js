@@ -13,6 +13,49 @@
   let homeFilter = "all";
   let profileTab = "posts";
   let revealedSpoilers = new Set();
+  // Media lives in IndexedDB; state keeps small idb:// references instead of large data URLs.
+  const MEDIA_DB = "aethercrypt_crowfeed_media";
+  const MEDIA_STORE = "assets";
+  const mediaUrls = new Map();
+  let mediaDbPromise;
+  let mediaSaveQueue = Promise.resolve();
+  function openMediaDB() {
+    if (!("indexedDB" in window)) return Promise.reject(new Error("IndexedDB no está disponible en este navegador."));
+    if (!mediaDbPromise) mediaDbPromise = new Promise((resolve,reject)=>{
+      const req=indexedDB.open(MEDIA_DB,1);
+      req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(MEDIA_STORE))req.result.createObjectStore(MEDIA_STORE);};
+      req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
+    });
+    return mediaDbPromise;
+  }
+  async function putMedia(dataUrl) {
+    const db=await openMediaDB(), id=uid(), blob=await (await fetch(dataUrl)).blob();
+    await new Promise((resolve,reject)=>{const tx=db.transaction(MEDIA_STORE,"readwrite");tx.objectStore(MEDIA_STORE).put(blob,id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
+    const url=URL.createObjectURL(blob); mediaUrls.set(id,url); return `idb://${id}`;
+  }
+  async function getMediaUrl(ref) {
+    if(!String(ref||"").startsWith("idb://")) return ref||"";
+    const id=String(ref).slice(6); if(mediaUrls.has(id))return mediaUrls.get(id);
+    const db=await openMediaDB();
+    const blob=await new Promise((resolve,reject)=>{const req=db.transaction(MEDIA_STORE,"readonly").objectStore(MEDIA_STORE).get(id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    if(!blob)return ""; const url=URL.createObjectURL(blob);mediaUrls.set(id,url);return url;
+  }
+  function mediaSrc(ref) { return String(ref||"").startsWith("idb://") ? (mediaUrls.get(String(ref).slice(6))||"") : (ref||""); }
+  async function migrateMediaState(target=state) {
+    const convert=async value=>{if(typeof value==="string"&&value.startsWith("data:"))return await putMedia(value);return value;};
+    for(const a of target.accounts||[]){a.avatar=await convert(a.avatar);a.banner=await convert(a.banner);}
+    const comments=async list=>{for(const c of list||[]){if(c.media?.data)c.media.data=await convert(c.media.data);if(c.replies)await comments(c.replies);}};
+    for(const post of target.posts||[]){if(post.media?.data)post.media.data=await convert(post.media.data);await comments(post.comments);}
+    for(const m of target.messages||[])if(m.media?.data)m.media.data=await convert(m.media.data);
+    // Hydrate all existing references so the first render can display them immediately.
+    const refs=[];for(const a of target.accounts||[])refs.push(a.avatar,a.banner);for(const post of target.posts||[]){refs.push(post.media?.data);const walk=cs=>(cs||[]).forEach(c=>{refs.push(c.media?.data);walk(c.replies);});walk(post.comments);}for(const m of target.messages||[])refs.push(m.media?.data);
+    for(const ref of refs)if(String(ref||"").startsWith("idb://"))try{await getMediaUrl(ref);}catch(err){console.warn("No se pudo recuperar un archivo multimedia",err);}
+  }
+  function saveStateNow() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch { notify("No se pudo guardar el índice. Exporta una copia y revisa el almacenamiento del navegador."); }
+    applyTheme(); updateAccountBar();
+  }
 
   function load() {
     try {
@@ -22,8 +65,8 @@
     } catch { return defaultState(); }
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch { notify("No se pudo guardar. Puede que el almacenamiento del navegador esté lleno."); }
+    // Queue media migration so rapid edits cannot overwrite one another.
+    mediaSaveQueue = mediaSaveQueue.then(async()=>{try{await migrateMediaState(state);}catch(err){console.error(err);notify("No se pudo migrar un archivo multimedia a IndexedDB.");}saveStateNow();});
     applyTheme(); updateAccountBar();
   }
   function active() { return state.accounts.find(a => a.id === state.activeId) || null; }
@@ -43,15 +86,15 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   }
   function avatarMarkup(account, cls = "avatar") {
-    const style = account.avatar ? `style="background-image:url('${esc(account.avatar)}');"` : "";
-    return `<button type="button" class="${cls} avatar-open" data-action="view-avatar" data-src="${esc(account.avatar || "")}" data-name="${esc(account.name || "Cuenta")}" ${style}>${account.avatar ? "" : esc((account.name || "?").slice(0,1).toUpperCase())}</button>`;
+    const avatarUrl=mediaSrc(account.avatar); const style = avatarUrl ? `style="background-image:url('${esc(avatarUrl)}');"` : "";
+    return `<button type="button" class="${cls} avatar-open" data-action="view-avatar" data-src="${esc(avatarUrl || "")}" data-name="${esc(account.name || "Cuenta")}" ${style}>${account.avatar ? "" : esc((account.name || "?").slice(0,1).toUpperCase())}</button>`;
   }
   function updateAccountBar() {
     const a = active();
     $("#active-name").textContent = a?.name || "Sin cuenta";
     $("#active-handle").textContent = a ? `@${a.handle}` : "@—";
     const av = $("#active-avatar");
-    if (a?.avatar) { av.style.backgroundImage = `url("${a.avatar}")`; av.textContent = ""; }
+    if (a?.avatar) { av.style.backgroundImage = `url("${mediaSrc(a.avatar)}")`; av.textContent = ""; }
     else { av.style.backgroundImage = ""; av.textContent = a?.name?.slice(0,1).toUpperCase() || "?"; }
     $("#year").textContent = new Date().getFullYear();
   }
@@ -86,7 +129,7 @@
     const a=state.accounts.find(x=>x.id===id); if(!a)return;
     if(!canSeeAccount(a)) return notify("Esta identidad es privada. Síguela para ver sus publicaciones.");
     const posts=state.posts.filter(p=>p.authorId===id && (p.visibility!=="private" || id===state.activeId)).sort((x,y)=>y.createdAt-x.createdAt);
-    openModal(a.name, `<div class="public-profile">${a.banner?`<img class="public-profile-banner" src="${esc(a.banner)}">`:""}<div class="public-profile-head">${avatarMarkup(a,"avatar profile-avatar")}<div><h3>${esc(a.name)}</h3><span>@${esc(a.handle)}</span></div></div><p>${esc(a.bio||"Sin biografía")}</p><p class="small-muted">${Number(a.followersCount||0)} seguidores · ${Number(a.followingCount||0)} siguiendo ${a.isPrivate?"· Cuenta privada":"· Cuenta pública"}</p><div class="public-profile-posts">${posts.map(postCard).join("")||"<p class=small-muted>Sin publicaciones visibles.</p>"}</div></div>`);
+    openModal(a.name, `<div class="public-profile">${a.banner?`<img class="public-profile-banner" src="${esc(mediaSrc(a.banner))}">`:""}<div class="public-profile-head">${avatarMarkup(a,"avatar profile-avatar")}<div><h3>${esc(a.name)}</h3><span>@${esc(a.handle)}</span></div></div><p>${esc(a.bio||"Sin biografía")}</p><p class="small-muted">${Number(a.followersCount||0)} seguidores · ${Number(a.followingCount||0)} siguiendo ${a.isPrivate?"· Cuenta privada":"· Cuenta pública"}</p><div class="public-profile-posts">${posts.map(postCard).join("")||"<p class=small-muted>Sin publicaciones visibles.</p>"}</div></div>`);
   }
   function renderRightbar() {
     const counts={}; state.posts.filter(p=>isPostPublished(p)&&(p.visibility!=="private" || p.authorId===state.activeId)).forEach(p=>{const text=p.text||""; for(const m of text.matchAll(/#([a-zA-Z0-9_]+)/g)){const tag=m[1].toLowerCase();counts[tag]=(counts[tag]||0)+1;}});
@@ -94,7 +137,7 @@
     const suggestions=state.accounts.filter(a=>a.id!==state.activeId && !(active()?.following||[]).includes(a.id)).slice(0,5);
     const box=document.querySelector(".rightbar"); if(!box)return;
     let dynamic=box.querySelector("#dynamic-rightbar"); if(!dynamic){dynamic=document.createElement("div");dynamic.id="dynamic-rightbar";box.insertBefore(dynamic,box.querySelector("footer"));}
-    dynamic.innerHTML=`<section class="right-card"><h3>✦ Trending in The Aethercrypt</h3>${trends.map(([tag,n])=>`<button class="trend-item" data-action="hashtag" data-tag="${esc(tag)}"><b>#${esc(tag)}</b><small>${n} ${n===1?"mención":"menciones"}</small></button>`).join("")||'<p class="small-muted">Las etiquetas populares aparecerán aquí.</p>'}</section><section class="right-card"><h3>☾ Quién seguir</h3>${suggestions.map(a=>`<div class="suggestion-row">${avatarMarkup(a,"avatar mini-avatar")}<span><b>${esc(a.name)}</b><small>@${esc(a.handle)}</small></span><button data-action="follow" data-id="${esc(a.id)}">＋</button></div>`).join("")||'<p class="small-muted">Ya conoces a todo el mundo.</p>'}</section>`;
+    dynamic.innerHTML=`<section class="right-card"><h3>✦ Trending in The Aethercrypt</h3>${trends.map(([tag,n])=>`<button class="trend-item" data-action="hashtag" data-tag="${esc(tag)}"><b>#${esc(tag)}</b><small>${n} ${n===1?"mención":"menciones"}</small></button>`).join("")||'<p class="small-muted">Las etiquetas populares aparecerán aquí.</p>'}</section><section class="right-card who-follow-card"><h3>☾ Quién seguir</h3><div class="suggestions-scroll">${suggestions.map(a=>`<div class="suggestion-row"><button class="suggestion-profile" data-action="open-profile" data-id="${esc(a.id)}"><img class="suggestion-avatar" src="${esc(mediaSrc(a.avatar)||"")}" alt="" loading="lazy" onerror="this.hidden=true"><span class="suggestion-fallback">${esc((a.name||"?").slice(0,1).toUpperCase())}</span></button><button class="suggestion-copy" data-action="open-profile" data-id="${esc(a.id)}"><b>${esc(a.name)}</b><small>@${esc(a.handle)}</small></button><button data-action="follow" data-id="${esc(a.id)}">＋</button></div>`).join("")||'<p class="small-muted">Ya conoces a todo el mundo.</p>'}</div></section>`;
   }
   function commentMarkup(post, c) {
     const author = state.accounts.find(a => a.id === c.authorId) || {name:c.authorName||"Cuenta",handle:"unknown",avatar:""};
@@ -103,15 +146,15 @@
   function postCard(post) {
     const author = state.accounts.find(a => a.id === post.authorId) || {id:"",name:"Identidad desconocida",handle:"cuenta_no_disponible",avatar:""};
     const liked = (post.likes || []).includes(state.activeId), isOwn = state.accounts.some(a=>a.id===post.authorId), bookmarked=(active()?.savedPosts||[]).includes(post.id);
-    const media = post.media ? (post.media.type.startsWith("video/") ? `<video class="post-media" controls src="${post.media.data}"></video>` : `<img class="post-media" src="${post.media.data}" alt="Archivo adjunto">`) : "";
+    const media = post.media ? (post.media.type.startsWith("video/") ? `<video class="post-media" controls src="${esc(mediaSrc(post.media.data))}"></video>` : `<img class="post-media" src="${esc(mediaSrc(post.media.data))}" alt="Archivo adjunto">`) : "";
     const likesCount = post.manualLikes === null || post.manualLikes === undefined ? (post.likes?.length || 0) : Number(post.manualLikes);
     return `<article class="post ${post.pinned ? "pinned-post" : ""}" data-post="${esc(post.id)}">
       ${avatarMarkup(author)}<div class="post-main">
         ${post.pinned ? '<div class="pinned-label">⌁ PUBLICACIÓN FIJADA</div>' : ""}${post.repostedBy?.length ? `<div class="repost-note">⟳ Compartida por ${post.repostedBy.map(id=>esc(state.accounts.find(a=>a.id===id)?.name||"una identidad")).join(", ")}</div>` : ""}
         <div class="post-meta"><button class="identity-link" data-action="open-profile" data-id="${esc(author.id)}"><strong>${esc(author.name)}</strong></button><button class="identity-link" data-action="open-profile" data-id="${esc(author.id)}"><span>@${esc(author.handle)}</span></button>${author.badge?`<span class="role-badge" style="--badge-color:${esc(author.badge.color||"#bd668d")}">${esc(author.badge.text)}</span>`:""}<span>· ${new Date(post.createdAt).toLocaleString("es-ES", { dateStyle:"medium", timeStyle:"short" })}</span>${post.era?`<span class="era-pill">⏳ ${esc(post.era)}</span>`:""}</div>
         ${post.cw?`<div class="spoiler-shield ${revealedSpoilers.has(post.id)?"revealed":""}">${revealedSpoilers.has(post.id)?`<div class="post-text">${formatPostText(post.text)}</div>${media}`:`<button data-action="reveal-spoiler" data-id="${esc(post.id)}">⚠ ${esc(post.cwLabel||"CW / Spoiler")} · Mostrar contenido</button>`}</div>`:`<div class="post-text">${formatPostText(post.text)}</div>${media}`}
-        ${post.quotePostId?(()=>{const q=state.posts.find(x=>x.id===post.quotePostId);const qa=q&&state.accounts.find(x=>x.id===q.authorId);return q?`<div class="quoted-post"><small>⤷ Publicación citada</small><b>${esc(qa?.name||"Identidad")}</b><p>${esc((q.text||"Publicación multimedia").slice(0,240))}</p>${q.media?.type?.startsWith("image/")?`<img src="${esc(q.media.data)}">`:""}</div>`:""})():""}
-        ${post.poll?`<div class="poll-box"><b>${esc(post.poll.question)}</b>${post.poll.options.map((opt,i)=>{const votes=post.poll.votes||{},total=Object.values(votes).reduce((n,arr)=>n+(arr||[]).length,0),mine=Object.keys(votes).find(k=>(votes[k]||[]).includes(state.activeId));return `<button class="poll-option ${mine===String(i)?"voted":""}" data-action="vote-poll" data-option="${i}" ${mine!==undefined?"disabled":""}><span>${esc(opt)}</span><i style="width:${total?((votes[i]||[]).length/total*100):0}%"></i><small>${total?Math.round((votes[i]||[]).length/total*100):0}% · ${(votes[i]||[]).length}</small></button>`;}).join("")}<small class="poll-total">${Object.values(post.poll.votes||{}).reduce((n,arr)=>n+(arr||[]).length,0)} votos</small></div>`:""}
+        ${post.quotePostId?(()=>{const q=state.posts.find(x=>x.id===post.quotePostId);const qa=q&&state.accounts.find(x=>x.id===q.authorId);return q?`<div class="quoted-post"><small>⤷ Publicación citada</small><button class="identity-link quoted-author" data-action="open-profile" data-id="${esc(qa?.id||"")}"><b>${esc(qa?.name||"Identidad")}</b> <span>@${esc(qa?.handle||"cuenta")}</span></button><button class="quoted-content" data-action="open-quoted-post" data-id="${esc(q.id)}"><p>${esc((q.text||"Publicación multimedia").slice(0,240))}</p>${q.media?.type?.startsWith("image/")?`<img src="${esc(mediaSrc(q.media.data))}">`:""}</button></div>`:`<div class="quoted-post quoted-deleted"><small>⤷ Publicación citada</small><p>Esta publicación ha sido eliminada.</p></div>`})():""}
+        ${post.poll?`<div class="poll-box"><div class="poll-heading"><b>${esc(post.poll.question)}</b>${identitySwitcher("pollReplyAs")}</div>${post.poll.options.map((opt,i)=>{const votes=post.poll.votes||{},total=Object.values(votes).reduce((n,arr)=>n+(arr||[]).length,0),mine=Object.keys(votes).find(k=>(votes[k]||[]).includes(state.activeId));return `<button class="poll-option ${mine===String(i)?"voted":""}" data-action="vote-poll" data-option="${i}"><span>${esc(opt)}</span><i style="width:${total?((votes[i]||[]).length/total*100):0}%"></i><small>${total?Math.round((votes[i]||[]).length/total*100):0}% · ${(votes[i]||[]).length}</small></button>`;}).join("")}<small class="poll-total">${Object.values(post.poll.votes||{}).reduce((n,arr)=>n+(arr||[]).length,0)} votos</small></div>`:""}
         ${(post.tags || []).length ? `<div class="tag-row">${post.tags.map(t=>`<span>#${esc(t)}</span>`).join("")}</div>` : ""}
         <span class="post-visibility">${post.visibility === "private" ? "◉ Solo esta cuenta" : "✧ Público en este simulador"}</span>
         <div class="post-actions"><button data-action="like" class="${liked ? "liked" : ""}">♡ ${likesCount}</button><button data-action="repost">⟳ ${post.manualReposts??(post.reposts?.length||0)} Repost</button><button data-action="quote-post" ${post.visibility==="private"||author.isPrivate?"disabled title=\"No se pueden citar publicaciones privadas\"":""}>❞ Citar</button><button data-action="bookmark" class="${bookmarked?"liked":""}">${bookmarked?"◆ Guardado":"◇ Guardar"}</button><button data-action="toggle-comments">${post.commentsVisible === false ? "Mostrar comentarios" : `◌ ${post.comments?.length || 0} Comentarios`}</button><details class="post-menu"><summary aria-label="Más opciones">···</summary><div class="post-menu-pop">${isOwn?`<button data-action="pin">${post.pinned ? "Desfijar" : "Fijar"}</button><button data-action="edit-post">Editar publicación</button><button data-action="delete">Eliminar publicación</button>`:""}<button data-action="capture-post" data-id="${esc(post.id)}">Capturar publicación PNG</button></div></details></div>
@@ -133,7 +176,7 @@
     if (!requireAccount()) return;
     const a=active(), ownPosts=state.posts.filter(p=>p.authorId===a.id).sort((x,y)=>y.createdAt-x.createdAt);
     const reposts=state.posts.filter(p=>(p.reposts||[]).includes(a.id)).sort((x,y)=>y.createdAt-x.createdAt);
-    const banner=a.banner?`style="background-image:url('${esc(a.banner)}')"`:`style="background-color:${esc(a.color||"#42243b")}"`;
+    const banner=a.banner?`style="background-image:url('${esc(mediaSrc(a.banner))}')"`:`style="background-color:${esc(a.color||"#42243b")}"`;
     const followers=a.followersCount ?? (a.followers||[]).length, following=a.followingCount ?? (a.following||[]).length;
     const tab=profileTab;
     const shown=tab==="reposts"?reposts:ownPosts;
@@ -216,13 +259,13 @@
     const title=chosen?.title||(isGroup?members.map(a=>a.name).join(", "):members[0]?.name||"Conversación");
     const convo=chosen?state.messages.filter(m=>m.conversationId===chosen.id || (!m.conversationId&&members.length===1&&((m.fromId===me&&m.toId===members[0].id)||(m.fromId===members[0].id&&m.toId===me)))).sort((a,b)=>a.createdAt-b.createdAt):[];
     convo.forEach(m=>{if(m.fromId!==me)m.read=true;});
-    const unreadFor=c=>state.messages.filter(m=>(m.conversationId===c.id||(!m.conversationId&&c.type!=="group"&&((m.fromId===me&&m.toId===c.participants.find(x=>x!==me))||(m.toId===me&&m.fromId===c.participants.find(x=>x!==me)))))&&m.toId===me&&!m.read).length;
+    const unreadFor=c=>state.messages.filter(m=>(m.conversationId===c.id||(!m.conversationId&&c.type!=="group"&&((m.fromId===me&&m.toId===c.participants.find(x=>x!==me))||(m.toId===me&&m.fromId===c.participants.find(x=>x!==me)))))&&m.toId===me&&m.fromId!==me&&!m.read).length;
     save();
     const otherAvatar=members[0]||{name:isGroup?"Grupo":"?",avatar:""};
     const chatRows=conversations.map(c=>{const people=(c.participants||[]).filter(id=>id!==me).map(id=>state.accounts.find(a=>a.id===id)).filter(Boolean);const label=c.title||people.map(a=>a.name).join(", ")||"Conversación";const avatar=c.type==="group"?`<span class="chat-contact-icon">♧</span>`:avatarMarkup(people[0]||{name:"?",avatar:""},"avatar chat-list-avatar");return `<div class="chat-contact-row"><button class="chat-contact ${chosen?.id===c.id?"selected":""}" data-action="open-chat" data-id="${esc(c.id)}">${avatar}<span class="chat-contact-copy"><b>${esc(label)}</b><small>${c.type==="group"?`${people.length+1} participantes`:people[0]?`@${esc(people[0].handle)}`:"Mensaje directo"}</small></span>${c.pinned?'<span class="chat-pin">⌁</span>':""}${unreadFor(c)?`<i class="unread-dot">${unreadFor(c)}</i>`:""}</button></div>`;}).join("");
     const menu=chosen?`<details class="chat-menu"><summary aria-label="Opciones de conversación">···</summary><div class="post-menu-pop"><button data-action="edit-conversation" data-id="${esc(chosen.id)}">Editar ${isGroup?"grupo":"conversación"}</button><button data-action="pin-conversation" data-id="${esc(chosen.id)}">${chosen.pinned?"Desfijar":"Fijar arriba"}</button><button class="danger-text" data-action="delete-conversation" data-id="${esc(chosen.id)}">Eliminar conversación</button></div></details>`:"";
     const heading=chosen?`<div class="chat-heading">${isGroup?'<span class="chat-contact-icon chat-heading-icon">♧</span>':avatarMarkup(otherAvatar,"avatar chat-heading-avatar")}<div class="chat-heading-copy"><b>${esc(title)}</b><small>${isGroup?`${members.length+1} participantes`:"Conversación privada"}</small></div>${menu}</div>`:"";
-    const messageMarkup=convo.map(m=>{const sender=state.accounts.find(a=>a.id===m.fromId);return `<div class="chat-bubble ${m.fromId===me?"mine":""}">${m.fromId!==me?`<b>${esc(sender?.name||"Identidad")}</b><br>`:""}${m.text?`<div>${esc(m.text)}</div>`:""}${m.media?`<img class="chat-image" src="${esc(m.media.data)}" alt="Imagen enviada">`:""}<small>${new Date(m.createdAt).toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}</small>${state.accounts.some(a=>a.id===m.fromId)?`<details class="message-menu"><summary>···</summary><div class="post-menu-pop"><button data-action="edit-message" data-id="${esc(m.id)}">Editar</button><button data-action="delete-message" data-id="${esc(m.id)}">Eliminar</button></div></details>`:""}</div>`;}).join("");
+    const messageMarkup=convo.map(m=>{const sender=state.accounts.find(a=>a.id===m.fromId);return `<div class="chat-bubble ${m.fromId===me?"mine":""}">${m.fromId!==me?`<b>${esc(sender?.name||"Identidad")}</b><br>`:""}${m.text?`<div>${esc(m.text)}</div>`:""}${m.media?`<img class="chat-image" src="${esc(mediaSrc(m.media.data))}" alt="Imagen enviada">`:""}<small>${new Date(m.createdAt).toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}</small>${state.accounts.some(a=>a.id===m.fromId)?`<details class="message-menu"><summary>···</summary><div class="post-menu-pop"><button data-action="edit-message" data-id="${esc(m.id)}">Editar</button><button data-action="delete-message" data-id="${esc(m.id)}">Eliminar</button></div></details>`:""}</div>`;}).join("");
     $("#view-root").innerHTML=`${header("Mensajes","Tus conversaciones privadas y grupales.")}<div class="messages-layout"><aside class="chat-list"><div class="chat-list-head"><h3>Conversaciones</h3><button class="small-button" data-action="new-conversation">＋ Iniciar conversación</button></div><div class="chat-list-items">${chatRows||`<p class="small-muted">Todavía no tienes conversaciones.</p>`}</div></aside><section class="chat-panel">${chosen?`${heading}<div class="chat-messages" id="chat-messages">${messageMarkup||`<div class="empty-state"><h2>Una conversación nueva</h2><p>Envía el primer mensaje.</p></div>`}</div><form id="message-form" class="message-form" data-conversation="${esc(chosen.id)}">${identitySwitcher("replyAs")}<label class="chat-attach" title="Adjuntar imagen">▧<input name="messageImage" type="file" accept="image/*" hidden></label><input name="message" maxlength="1000" placeholder="Escribe un mensaje o adjunta una imagen…"><button class="small-button">Enviar</button></form>`:`<div class="empty-state"><h2>Tu bandeja</h2><p>Selecciona una conversación o inicia una nueva desde el botón superior.</p></div>`}</section></div>`;
     const box=$("#chat-messages"); if(box) box.scrollTop=box.scrollHeight;
   }
@@ -242,7 +285,7 @@
     if (currentView === "messages") renderMessages();
     document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === currentView));
     const nb = $('[data-view="notifications"]'); if(nb){const unread=(state.notifications||[]).filter(n=>n.toId===state.activeId&&!n.read).length;nb.innerHTML=`<span>♧</span> Notificaciones ${unread?`<i class="unread-dot">${unread}</i>`:""}`;}
-    const mb = $('[data-view="messages"]'); if (mb) mb.innerHTML = `<span>✉</span> Mensajes ${state.messages.filter(m=>m.toId===state.activeId&&!m.read).length ? `<i class="unread-dot">${state.messages.filter(m=>m.toId===state.activeId&&!m.read).length}</i>` : ""}`;
+    const mb = $('[data-view="messages"]'); if (mb) mb.innerHTML = `<span>✉</span> Mensajes ${state.messages.filter(m=>m.toId===state.activeId&&m.fromId!==state.activeId&&!m.read).length ? `<i class="unread-dot">${state.messages.filter(m=>m.toId===state.activeId&&m.fromId!==state.activeId&&!m.read).length}</i>` : ""}`;
   }
   function setView(view) { currentView = view; render(); window.scrollTo(0,0); }
   function openModal(title, body) {
@@ -318,40 +361,96 @@
 
   async function capturePost(postId, includeReplies = false, filename = "") {
     const post=state.posts.find(p=>p.id===postId); if(!post)return;
-    const author=state.accounts.find(a=>a.id===post.authorId)||{}, lines=[];
-    const wrap=(text,max=92)=>{let line="";for(const word of String(text||"").split(/\s+/)){const test=line?line+" "+word:word;if(test.length>max&&line){lines.push(line);line=word;}else line=test;}if(line)lines.push(line);};
-    if(post.cw&&!revealedSpoilers.has(post.id))lines.push("[CW / SPOILER — contenido oculto]");
-    else wrap(post.text||"Publicación multimedia");
-    if(post.era)lines.push(`⏳ ${post.era}`);
-    if(post.poll){lines.push(`ENCUESTA: ${post.poll.question}`);post.poll.options.forEach((o,i)=>{const total=Object.values(post.poll.votes||{}).reduce((n,a)=>n+(a||[]).length,0),v=(post.poll.votes?.[i]||[]).length;lines.push(`${o} — ${total?Math.round(v/total*100):0}% (${v})`);});}
-    if(post.quotePostId){const q=state.posts.find(p=>p.id===post.quotePostId),qa=q&&state.accounts.find(a=>a.id===q.authorId);if(q){lines.push(`❞ ${qa?.name||"Identidad"} @${qa?.handle||""}`);wrap(q.cw&&!revealedSpoilers.has(q.id)?"[CW / SPOILER — contenido oculto]":q.text||"Publicación multimedia",82);}}
-    const flatten=(items,depth=0)=>items.forEach(c=>{lines.push({comment:c,depth});(c.replies||[]).forEach(r=>lines.push({comment:r,depth:depth+1}));});
-    if(includeReplies)flatten(post.comments||[]);
-    const estimatedExtra=lines.reduce((n,item)=>n+(typeof item==="string"?Math.ceil(item.length/90):Math.ceil(String(item.comment?.text||"").length/85)*22),0);const height=Math.max(630,300+lines.length*40+estimatedExtra+100),canvas=document.createElement("canvas");canvas.width=1200;canvas.height=height;
-    const ctx=canvas.getContext("2d"),theme=state.theme||{},bg=theme.bg||"#100b15",panel=theme.panel||"#35172b",accent=theme.accent||"#bd668d",fg=theme.text||"#f3e8ef";
-    const gradient=ctx.createLinearGradient(0,0,1200,height);gradient.addColorStop(0,bg);gradient.addColorStop(1,panel);ctx.fillStyle=gradient;ctx.fillRect(0,0,1200,height);ctx.strokeStyle=accent;ctx.lineWidth=2;ctx.strokeRect(28,28,1144,height-56);
-    const loadImage=src=>new Promise(resolve=>{if(!src)return resolve(null);const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>resolve(null);img.src=src;});
-    ctx.fillStyle=fg;ctx.font="bold 34px Georgia";ctx.fillText("CROWFEED",64,82);
-    const avatar=await loadImage(author.avatar);if(avatar){ctx.save();ctx.beginPath();ctx.arc(88,139,25,0,Math.PI*2);ctx.clip();ctx.drawImage(avatar,63,114,50,50);ctx.restore();}
-    ctx.fillStyle=accent;ctx.font="24px Arial";ctx.fillText(`${author.name||"Identidad"}  @${author.handle||"unknown"}`,132,146);
-    if(author.badge){ctx.font="18px Arial";ctx.fillText(author.badge.text||"",132,174);}
-    let y=220;ctx.fillStyle=fg;
-    for(const item of lines){
-      if(typeof item==="string"){ctx.font="24px Arial";ctx.fillText(item,64,y);y+=36;continue;}
-      const c=item.comment,ca=state.accounts.find(a=>a.id===c.authorId)||{},av=await loadImage(ca.avatar),x=76+item.depth*42;
-      if(av){ctx.save();ctx.beginPath();ctx.arc(x+12,y-8,12,0,Math.PI*2);ctx.clip();ctx.drawImage(av,x,y-20,24,24);ctx.restore();}
-      ctx.fillStyle=accent;ctx.font="17px Arial";ctx.fillText(`${ca.name||c.authorName||"Identidad"}:`,x+32,y);
-      ctx.fillStyle=fg;ctx.font="17px Arial";let line="";for(const word of String(c.text||"").split(/\s+/)){const t=line?line+" "+word:word;if(ctx.measureText(t).width>900-item.depth*42&&line){ctx.fillText(line,x+32,y+21);y+=22;line=word;}else line=t;}if(line)ctx.fillText(line,x+32,y+21);y+=46;
-    }
-    if(post.media?.type?.startsWith("image/")&&(!post.cw||revealedSpoilers.has(post.id))){const media=await loadImage(post.media.data);if(media){const scale=Math.min(420/media.width,280/media.height,1);ctx.drawImage(media,1200-media.width*scale-90,190,media.width*scale,media.height*scale);}}
-    const sy=height-92;ctx.fillStyle=accent;ctx.font="18px Arial";ctx.fillText(new Date(post.createdAt).toLocaleString("es-ES"),64,sy);ctx.fillText(`♡ ${post.manualLikes??post.likes?.length??0}   ⟳ ${post.manualReposts??post.reposts?.length??0}`,64,sy+28);ctx.fillText("LOCAL ARCHIVE",64,sy+58);
-    const a=document.createElement("a"),safe=(filename||`crowfeed-post-${post.id}`).replace(/[\\/:*?"<>|]/g,"-").trim()||`crowfeed-post-${post.id}`;a.download=safe.toLowerCase().endsWith(".png")?safe:safe+".png";a.href=canvas.toDataURL("image/png");a.click();notify("Tarjeta PNG preparada.");
+    try {
+      const author=state.accounts.find(a=>a.id===post.authorId)||{name:"Identidad",handle:"unknown"};
+      const canvas=document.createElement("canvas"); canvas.width=1200; canvas.height=24000;
+      const ctx=canvas.getContext("2d"); if(!ctx) throw new Error("No se pudo preparar la tarjeta PNG.");
+      const theme=state.theme||{},bg=theme.bg||"#100b15",panel=theme.panel||"#35172b",accent=theme.accent||"#bd668d",fg=theme.text||"#f3e8ef";
+      const gradient=ctx.createLinearGradient(0,0,1200,24000);gradient.addColorStop(0,bg);gradient.addColorStop(1,panel);ctx.fillStyle=gradient;ctx.fillRect(0,0,1200,24000);
+      ctx.strokeStyle=accent;ctx.lineWidth=2;ctx.strokeRect(28,28,1144,23944);
+      const loadImage=src=>new Promise(resolve=>{if(!src)return resolve(null);const img=new Image();img.crossOrigin="anonymous";img.onload=()=>resolve(img);img.onerror=()=>resolve(null);img.src=src;});
+      const drawAvatar=async(src,x,y,size)=>{const img=await loadImage(src);ctx.save();ctx.beginPath();ctx.arc(x+size/2,y+size/2,size/2,0,Math.PI*2);ctx.clip();if(img)ctx.drawImage(img,x,y,size,size);else{ctx.fillStyle=accent;ctx.fillRect(x,y,size,size);ctx.fillStyle=fg;ctx.font=`bold ${Math.max(12,size*.45)}px Arial`;ctx.textAlign="center";ctx.fillText("✦",x+size/2,y+size*.66);ctx.textAlign="left";}ctx.restore();};
+      const wrapText=(text,x,y,maxWidth,fontSize=25,color=fg,lineHeight=36)=>{
+        ctx.font=`${fontSize}px Arial`;ctx.fillStyle=color;
+        const paragraphs=String(text??"").split(/\r?\n/);
+        for(const para of paragraphs){
+          if(!para.trim()){y+=lineHeight*.65;continue;}
+          let line="";
+          for(const word of para.split(/\s+/)){
+            const test=line?line+" "+word:word;
+            if(ctx.measureText(test).width>maxWidth&&line){ctx.fillText(line,x,y);y+=lineHeight;line=word;}else line=test;
+          }
+          if(line){ctx.fillText(line,x,y);y+=lineHeight;}
+          y+=lineHeight*.28;
+        }
+        return y;
+      };
+      let y=82;
+      ctx.fillStyle=fg;ctx.font="bold 36px Georgia";ctx.fillText("THE AETHERCRYPT CROWFEED",64,y);y+=40;
+      await drawAvatar(mediaSrc(author.avatar),64,y,62);
+      ctx.fillStyle=accent;ctx.font="bold 25px Arial";ctx.fillText(`${author.name||"Identidad"}  @${author.handle||"unknown"}`,144,y+26);
+      if(author.badge){ctx.font="18px Arial";ctx.fillText(author.badge.text||"",144,y+53);}
+      y+=92;
+      if(post.era){ctx.fillStyle=accent;ctx.font="18px Arial";ctx.fillText(`⏳ ${post.era}`,64,y);y+=30;}
+      if(post.cw&&!revealedSpoilers.has(post.id)){
+        y=wrapText(`[${post.cwLabel||"CW / SPOILER"} — contenido oculto]`,64,y,1060,25,accent,36);
+      }else{
+        y=wrapText(post.text||"Publicación multimedia",64,y,1060,25,fg,37);
+      }
+      if(post.quotePostId){
+        const q=state.posts.find(p=>p.id===post.quotePostId),qa=q&&state.accounts.find(a=>a.id===q.authorId);
+        y+=12;ctx.strokeStyle=accent;ctx.lineWidth=2;ctx.strokeRect(64,y,1068,2);y+=30;
+        if(q){ctx.fillStyle=accent;ctx.font="bold 18px Arial";ctx.fillText(`❞ ${qa?.name||"Identidad"} @${qa?.handle||""}`,82,y);y+=30;y=wrapText(q.cw&&!revealedSpoilers.has(q.id)?"[CW / SPOILER — contenido oculto]":q.text||"Publicación multimedia",82,y,1020,19,fg,28);}
+        else {y=wrapText("Esta publicación citada ha sido eliminada.",82,y,1020,19,accent,28);}
+      }
+      if(post.poll){
+        y+=8;ctx.fillStyle=accent;ctx.font="bold 22px Arial";ctx.fillText(`ENCUESTA · ${post.poll.question||""}`,64,y);y+=36;
+        const votes=post.poll.votes||{},total=Object.values(votes).reduce((n,a)=>n+(a||[]).length,0);
+        for(let i=0;i<(post.poll.options||[]).length;i++){const n=(votes[i]||[]).length,pct=total?Math.round(n/total*100):0;y=wrapText(`${post.poll.options[i]} — ${pct}% (${n} votos)`,82,y,1020,19,fg,28);}
+      }
+      if(post.media?.type?.startsWith("image/")&&(!post.cw||revealedSpoilers.has(post.id))){
+        const media=await loadImage(mediaSrc(post.media.data));if(media){y+=12;const scale=Math.min(1000/media.width,560/media.height,1),w=media.width*scale,h=media.height*scale;ctx.drawImage(media,64,y,w,h);y+=h+24;}
+      }
+      ctx.strokeStyle=accent;ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(64,y);ctx.lineTo(1136,y);ctx.stroke();ctx.globalAlpha=1;y+=30;
+      if(includeReplies){
+        ctx.fillStyle=accent;ctx.font="bold 22px Arial";ctx.fillText(`RESPUESTAS · ${(post.comments||[]).length}`,64,y);y+=38;
+        const drawComment=async(c,depth=0)=>{
+          const x=72+Math.min(depth,7)*42,ca=state.accounts.find(a=>a.id===c.authorId)||{name:c.authorName||"Identidad"};
+          await drawAvatar(mediaSrc(ca.avatar),x,y-22,34);
+          ctx.fillStyle=accent;ctx.font="bold 17px Arial";ctx.fillText(`${ca.name||c.authorName||"Identidad"}${ca.handle?` @${ca.handle}`:""}`,x+46,y);
+          y+=25;y=wrapText(c.text||"",x+46,y,1010-(x-72),16,fg,23);y+=8;
+          if(c.media?.type?.startsWith("image/")){const im=await loadImage(mediaSrc(c.media.data));if(im){const scale=Math.min(520/im.width,300/im.height,1);ctx.drawImage(im,x+46,y,im.width*scale,im.height*scale);y+=im.height*scale+12;}}
+          for(const r of c.replies||[])await drawComment(r,depth+1);
+        };
+        for(const c of post.comments||[])await drawComment(c,0);
+      }
+      y+=8;ctx.fillStyle=accent;ctx.font="18px Arial";ctx.fillText(new Date(post.createdAt).toLocaleString("es-ES"),64,y);y+=30;
+      ctx.fillText(`♡ ${post.manualLikes??post.likes?.length??0}     ⟳ ${post.manualReposts??post.reposts?.length??0}`,64,y);y+=30;
+      ctx.font="bold 14px Arial";ctx.fillText("LOCAL ARCHIVE · THE AETHERCRYPT",64,y);y+=58;
+      const finalCanvas=document.createElement("canvas");finalCanvas.width=1200;finalCanvas.height=Math.min(24000,Math.max(500,Math.ceil(y+24)));const finalCtx=finalCanvas.getContext("2d");if(!finalCtx)throw new Error("No se pudo preparar el PNG.");finalCtx.drawImage(canvas,0,0,1200,finalCanvas.height,0,0,1200,finalCanvas.height);
+      const a=document.createElement("a"),safe=(filename||`crowfeed-post-${post.id}`).replace(/[\\/:*?"<>|]/g,"-").trim()||`crowfeed-post-${post.id}`;
+      a.download=safe.toLowerCase().endsWith(".png")?safe:safe+".png";a.href=finalCanvas.toDataURL("image/png");a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);notify("Tarjeta PNG preparada.");
+    } catch(err){console.error(err);notify(err?.message||"No se pudo exportar la publicación. Comprueba el espacio disponible.");}
   }
   function openCaptureDialog(postId){openModal("Exportar publicación",`<form id="capture-post-form" data-id="${esc(postId)}"><p class="muted">Personaliza tu tarjeta antes de guardarla.</p><label class="check-row"><input type="checkbox" name="replies" checked> Incluir comentarios y respuestas</label><div class="field"><label>Nombre del archivo</label><input name="filename" value="crowfeed-post-${esc(postId)}" maxlength="100" required></div><button class="primary-button">Exportar PNG</button></form>`);}
-  function exportData() {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {type:"application/json"});
-    const url = URL.createObjectURL(blob), a = document.createElement("a");
-    a.href = url; a.download = "crowfeed-backup.json"; a.click(); URL.revokeObjectURL(url);
+  async function exportData() {
+    try {
+      const backup=JSON.parse(JSON.stringify(state));
+      const inline=async ref=>{if(!String(ref||"").startsWith("idb://"))return ref||"";const url=await getMediaUrl(ref);const blob=await (await fetch(url)).blob();return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(blob);});};
+      for(const a of backup.accounts||[]){a.avatar=await inline(a.avatar);a.banner=await inline(a.banner);}
+      const walk=async list=>{for(const c of list||[]){if(c.media?.data)c.media.data=await inline(c.media.data);await walk(c.replies);}};
+      for(const post of backup.posts||[]){if(post.media?.data)post.media.data=await inline(post.media.data);await walk(post.comments);}
+      for(const m of backup.messages||[])if(m.media?.data)m.media.data=await inline(m.media.data);
+      const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="crowfeed-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);notify("Copia exportada con sus imágenes y vídeos.");
+    } catch(err){console.error(err);notify("No se pudo preparar la copia. Comprueba el almacenamiento multimedia.");}
+  }
+  function normalizeImportedState(data) {
+    const base=defaultState();
+    return {...base,...data,
+      accounts:(Array.isArray(data.accounts)?data.accounts:[]).map(a=>({...a,folder:a.folder||"Unsorted",subfolder:a.subfolder||"",isPrivate:!!a.isPrivate,followers:Array.isArray(a.followers)?a.followers:[],following:Array.isArray(a.following)?a.following:[],followersCount:a.followersCount??(a.followers||[]).length,followingCount:a.followingCount??(a.following||[]).length})),
+      posts:(Array.isArray(data.posts)?data.posts:[]).map(p=>({...p,likes:Array.isArray(p.likes)?p.likes:[],comments:Array.isArray(p.comments)?p.comments:[],tags:Array.isArray(p.tags)?p.tags:[],commentsVisible:p.commentsVisible!==false,manualLikes:p.manualLikes??null})),
+      messages:Array.isArray(data.messages)?data.messages:[],conversations:Array.isArray(data.conversations)?data.conversations:[],notifications:Array.isArray(data.notifications)?data.notifications:[],folders:Array.isArray(data.folders)?data.folders:["Unsorted"],folderVisibility:data.folderVisibility||{},subfolders:data.subfolders||{},theme:{...base.theme,...(data.theme||{})}
+    };
   }
   function importData(file) {
     const reader = new FileReader();
@@ -359,7 +458,11 @@
       try {
         const data = JSON.parse(reader.result);
         if (!Array.isArray(data.accounts) || !Array.isArray(data.posts)) throw new Error();
-        state = { ...defaultState(), ...data }; save(); setView("home"); notify("Copia importada.");
+        state = normalizeImportedState(data);
+        if(!state.activeId||!state.accounts.some(a=>a.id===state.activeId)) state.activeId=state.accounts[0]?.id||null;
+        selectedChat=null; revealedSpoilers.clear();
+        migrateMediaState(state).then(()=>{saveStateNow();applyTheme();renderRightbar();setView("home");notify("Copia importada y archivos multimedia migrados a IndexedDB.");}).catch(err=>{console.error(err);saveStateNow();renderRightbar();setView("home");notify("Copia importada; algunos archivos no pudieron migrarse.");});
+        requestAnimationFrame(()=>{document.querySelectorAll(".sidebar,.rightbar,.suggestions-scroll").forEach(el=>{el.scrollTop=0;});});
       } catch { notify("El archivo no parece una copia válida de Crowfeed."); }
     };
     reader.readAsText(file);
@@ -393,6 +496,7 @@
     if (action === "toggle-folder") { const f=actionButton.dataset.folder; state.folderVisibility[f]=state.folderVisibility[f]===false?true:false; save(); renderIdentityManager(); }
     if (action === "toggle-subfolder") { const k=actionButton.dataset.key||actionButton.dataset.folder+"::"+actionButton.dataset.subfolder; state.folderVisibility[k]=state.folderVisibility[k]===false?true:false; save(); renderIdentityManager(); }
     if (action === "view-avatar") { const src=actionButton.dataset.src; if(src) openModal(actionButton.dataset.name||"Avatar",`<img class="avatar-lightbox" src="${src}" alt="Avatar ampliado">`); }
+    if (action === "open-quoted-post") { const id=actionButton.dataset.id, q=state.posts.find(p=>p.id===id); if(q){closeModal();openModal("Publicación original",postCard(q));}else notify("Esta publicación ha sido eliminada."); }
     if (action === "repost") { if(!requireAccount())return; const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post){post.reposts||=[];const had=post.reposts.includes(state.activeId);post.reposts=had?post.reposts.filter(id=>id!==state.activeId):[...post.reposts,state.activeId];if(post.manualReposts!==null&&post.manualReposts!==undefined)post.manualReposts=Math.max(0,Number(post.manualReposts)+(had?-1:1));if(!had)addNotification(post.authorId,state.activeId,"repost",post.id);save();render();notify(had?"Repost eliminado.":"Publicación compartida.");} }
     if (action === "bookmark") { if(!requireAccount())return; const postId=actionButton.closest("[data-post]")?.dataset.post, me=active(); me.savedPosts||=[]; me.savedPosts=me.savedPosts.includes(postId)?me.savedPosts.filter(x=>x!==postId):[...me.savedPosts,postId]; save(); render(); }
     if (action === "save-draft") { if(!requireAccount())return; active().draft=$("#quick-post textarea")?.value||""; save(); notify("Borrador guardado en esta identidad."); }
@@ -409,7 +513,7 @@
     if (action === "delete-conversation") { const id=actionButton.dataset.id; if(confirm("¿Eliminar esta conversación y sus mensajes?")){const old=state.conversations.find(c=>c.id===id);const ids=old?.participants||[];state.conversations=(state.conversations||[]).filter(c=>c.id!==id);state.messages=state.messages.filter(m=>m.conversationId!==id && !(ids.length===2&&!m.conversationId&&((m.fromId===ids[0]&&m.toId===ids[1])||(m.fromId===ids[1]&&m.toId===ids[0]))));if(selectedChat===id)selectedChat=null;save();renderMessages();notify("Conversación eliminada.");} }
     if (action === "edit-conversation") { const c=state.conversations.find(x=>x.id===actionButton.dataset.id); if(c){const others=state.accounts.filter(a=>a.id!==state.activeId);openModal(c.type==="group"?"Editar grupo":"Editar conversación",`<form id="edit-conversation-form" data-id="${esc(c.id)}"><div class="field"><label>Nombre ${c.type==="group"?"del grupo":"personalizado (opcional)"}</label><input name="title" maxlength="50" value="${esc(c.title||"")}" placeholder="Nombre de la conversación"></div>${c.type==="group"?`<p class="small-muted">Participantes</p><div class="conversation-picks">${others.map(a=>`<label class="conversation-pick">${avatarMarkup(a,"avatar mini-avatar")}<span>${esc(a.name)} <small>@${esc(a.handle)}</small></span><input type="checkbox" name="participants" value="${esc(a.id)}" ${(c.participants||[]).includes(a.id)?"checked":""}></label>`).join("")}</div>`:""}<button class="small-button">Guardar cambios</button></form>`);} }
     if (action === "new-poll") { if(!requireAccount())return; openModal("Crear encuesta",`<form id="poll-form"><div class="field"><label>Pregunta</label><input name="question" maxlength="180" required placeholder="¿Qué debería pasar después?"></div><div class="field"><label>Opción 1</label><input name="option1" maxlength="80" required></div><div class="field"><label>Opción 2</label><input name="option2" maxlength="80" required></div><div class="field"><label>Opción 3 (opcional)</label><input name="option3" maxlength="80"></div><div class="field"><label>Opción 4 (opcional)</label><input name="option4" maxlength="80"></div><button class="small-button">Publicar encuesta</button></form>`); }
-    if (action === "vote-poll") { if(!requireAccount())return; const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post); if(post?.poll){post.poll.votes||={};if(Object.values(post.poll.votes).some(arr=>(arr||[]).includes(state.activeId)))return notify("Ya has votado en esta encuesta.");const k=actionButton.dataset.option;post.poll.votes[k]=[...(post.poll.votes[k]||[]),state.activeId];save();render();notify("Voto registrado.");} }
+    if (action === "vote-poll") { if(!requireAccount())return; const post=state.posts.find(p=>p.id===actionButton.closest("[data-post]")?.dataset.post), voterId=actionButton.closest("[data-post]")?.querySelector('[name="pollReplyAs"]')?.value||state.activeId; if(post?.poll){post.poll.votes||={};if(!state.accounts.some(a=>a.id===voterId))return notify("Selecciona una identidad válida.");if(Object.values(post.poll.votes).some(arr=>(arr||[]).includes(voterId)))return notify("Esta identidad ya ha votado en esta encuesta.");const k=actionButton.dataset.option;post.poll.votes[k]=[...(post.poll.votes[k]||[]),voterId];save();render();notify(`Voto registrado como ${state.accounts.find(a=>a.id===voterId)?.name||"identidad"}.`);} }
     if (action === "clear-notifications") { state.notifications=(state.notifications||[]).filter(n=>n.toId!==state.activeId);save();renderNotifications();notify("Notificaciones limpiadas."); }
     if (action === "emoji") { const tray=$("#emoji-tray"); if(tray) tray.hidden=!tray.hidden; }
     if (action === "focus-comments") actionButton.closest(".post")?.querySelector(".comment-form input")?.focus();
@@ -456,7 +560,7 @@
     if (e.target.id === "create-account-form") { e.preventDefault(); createAccount(e.target); }
     if (e.target.id === "quick-post") { e.preventDefault(); createPost(e.target); }
     if (e.target.matches("[data-comment-form]")) { e.preventDefault(); if(!requireAccount()) return; const post=state.posts.find(p=>p.id===e.target.dataset.commentForm), text=e.target.elements.comment.value.trim(), authorId=String(new FormData(e.target).get("replyAs")||state.activeId), author=state.accounts.find(a=>a.id===authorId)||active(); if(post&&text){post.comments||=[];post.comments.push({id:uid(),authorId,authorName:author.name,text,replies:[]});addNotification(post.authorId,authorId,"comment",post.id);save();render();} }
-    if (e.target.id === "message-form") { e.preventDefault(); const fd=new FormData(e.target), text=String(fd.get("message")||"").trim(), senderId=String(fd.get("replyAs")||state.activeId), file=fd.get("messageImage"), conv=state.conversations.find(c=>c.id===e.target.dataset.conversation)||null; if((text||file?.size)&&selectedChat){let media=null;try{if(file?.size)media=await readLocalFile(file,1200,.78);}catch(err){return notify(err.message);}const participants=conv?.participants||[state.activeId,selectedChat.replace(/^dm:/,"").split(":").find(id=>id!==state.activeId)];if(conv&&!participants.includes(senderId))conv.participants.push(senderId);if(conv&&conv.participants.length>2)conv.type="group";const recipient=(participants||[]).find(id=>id!==senderId)||null;state.messages.push({id:uid(),conversationId:selectedChat,fromId:senderId,toId:recipient,text,media,createdAt:Date.now(),read:false});if(conv)conv.updatedAt=Date.now();save();renderMessages();} }
+    if (e.target.id === "message-form") { e.preventDefault(); const fd=new FormData(e.target), text=String(fd.get("message")||"").trim(), senderId=String(fd.get("replyAs")||state.activeId), file=fd.get("messageImage"), conv=state.conversations.find(c=>c.id===e.target.dataset.conversation)||null; if((text||file?.size)&&selectedChat){let media=null;try{if(file?.size)media=await readLocalFile(file,1200,.78);}catch(err){return notify(err.message);}const participants=conv?.participants||[state.activeId,selectedChat.replace(/^dm:/,"").split(":").find(id=>id!==state.activeId)];if(conv&&!participants.includes(senderId))conv.participants.push(senderId);if(conv&&conv.participants.length>2)conv.type="group";const recipient=(participants||[]).find(id=>id!==senderId)||null;state.messages.push({id:uid(),conversationId:selectedChat,fromId:senderId,toId:recipient,text,media,createdAt:Date.now(),read:recipient===state.activeId});if(conv)conv.updatedAt=Date.now();save();renderMessages();} }
     if (e.target.id === "new-conversation-form") { e.preventDefault(); const fd=new FormData(e.target), people=fd.getAll("participants"), title=String(fd.get("title")||"").trim(); if(!people.length)return notify("Selecciona al menos una identidad."); const participants=[state.activeId,...people], group=people.length>1; const id=uid(); state.conversations.push({id,type:group?"group":"direct",title,participants,createdAt:Date.now(),updatedAt:Date.now(),pinned:false}); selectedChat=id; save(); closeModal(); setView("messages"); notify(group?"Grupo creado.":"Conversación creada."); }
     if (e.target.id === "edit-conversation-form") { e.preventDefault(); const c=state.conversations.find(x=>x.id===e.target.dataset.id); if(c){const fd=new FormData(e.target), title=String(fd.get("title")||"").trim();c.title=title;if(c.type==="group"){const participants=[state.activeId,...fd.getAll("participants")];c.participants=[...new Set(participants)];if(c.participants.length<3){c.type="direct";c.title="";}}c.updatedAt=Date.now();save();closeModal();renderMessages();notify("Conversación actualizada.");} }
     if (e.target.id === "quote-post-form") { e.preventDefault(); const fd=new FormData(e.target), authorId=String(fd.get("replyAs")||state.activeId), source=state.posts.find(p=>p.id===e.target.dataset.postId), author=state.accounts.find(a=>a.id===authorId)||active(); if(source){const sourceAuthor=state.accounts.find(a=>a.id===source.authorId);state.posts.push({id:uid(),authorId,text:String(fd.get("text")||"").trim(),quotePostId:source.id,tags:[...new Set((String(fd.get("text")||"").match(/#[\p{L}\p{N}_]+/gu)||[]).map(t=>t.slice(1).toLowerCase()))],visibility:(source.visibility==="private"||sourceAuthor?.isPrivate)?"private":"public",createdAt:Date.now(),likes:[],comments:[],pinned:false});save();closeModal();setView("home");notify(`Cita publicada como ${author.name}.`);} }
@@ -492,6 +596,7 @@
     }
   });
   document.addEventListener("change", async e => {
+    if(e.target.matches('[name="pollReplyAs"]')){const post=e.target.closest("[data-post]");if(post){const voter=e.target.value,record=state.posts.find(p=>p.id===post.dataset.post);post.querySelectorAll('[data-action="vote-poll"]').forEach(btn=>{const option=btn.dataset.option,hasVoted=Object.values(record?.poll?.votes||{}).some(arr=>(arr||[]).includes(voter));btn.disabled=hasVoted;btn.classList.toggle("voted",(record?.poll?.votes?.[option]||[]).includes(voter));});}}
     if (e.target.id === "import-file" && e.target.files[0]) importData(e.target.files[0]);
     if (e.target.id==="home-filter") { homeFilter=e.target.value; renderHome(); }
     if (e.target.id==="explore-mode") { if(e.target.value==="search") renderExplore(); else {const root=$("#global-results");if(root){const posts=state.posts.filter(p=>p.visibility==="public"&&canSeeAccount(state.accounts.find(a=>a.id===p.authorId))).sort((a,b)=>a.createdAt-b.createdAt), groups={};posts.forEach(p=>{const key=p.era||String(new Date(p.createdAt).getFullYear());(groups[key]||=[]).push(p);});root.innerHTML=Object.entries(groups).map(([era,items])=>`<section class="timeline-era"><h3>${esc(era)}</h3>${items.map(postCard).join("")}</section>`).join("")||'<p class="small-muted">No hay eventos en la timeline.</p>';}} }
@@ -512,8 +617,7 @@
     window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(() => {}));
   }
   if (!state.activeId && state.accounts.length) state.activeId = state.accounts[0].id;
-  render();
-  if (!state.accounts.length) openCreateAccount();
+  migrateMediaState(state).then(()=>{saveStateNow();render();if(!state.accounts.length)openCreateAccount();}).catch(err=>{console.error("IndexedDB no disponible; se mantienen los medios locales",err);render();if(!state.accounts.length)openCreateAccount();});
   // Publica las entradas programadas cuando llega su fecha mientras la app está abierta.
   let hadFuturePosts = state.posts.some(p=>Number(p.createdAt)>Date.now());
   setInterval(()=>{const hasFuturePosts=state.posts.some(p=>Number(p.createdAt)>Date.now());if(hadFuturePosts&&!hasFuturePosts){save();render();}hadFuturePosts=hasFuturePosts;},15000);
