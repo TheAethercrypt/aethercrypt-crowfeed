@@ -77,3 +77,24 @@ All content remains local to this browser. Group conversations are simulated bet
 - Pinned conversations remain at the top of the inbox.
 
 The application remains a local browser simulator. Back up your data before replacing files.
+
+
+## v2.7 — Privacy & Storytelling Update
+
+- Public/private identity setting, with private identity content limited to the active identity and identities it follows. This is a local simulator rule, not server-side security.
+- Nested subfolders, identity placement, folder/subfolder deletion, and custom organization.
+- Quick Reply As identity switchers for posts, comments, and messages.
+- Image attachments in conversations; own-message edit/delete controls.
+- Quote-reposts, CW/spoiler shields, custom post dates, future scheduled publication while Crowfeed is open, and fictional era labels with an Explore timeline view.
+- Trending hashtag and Who to Follow widgets in the right sidebar.
+- Clickable hashtags and @mentions, profile popups, custom role badges.
+- Export a post as a clean PNG card from its ··· menu.
+
+All content remains local to this browser. Private-account visibility is simulated and must not be treated as real access control.
+
+
+## v2.7 refinements
+- Post PNG export now uses active theme colors, includes author/comment avatars, badges, engagement counts, polls, quote previews, and nested replies. Spoiler content remains hidden until revealed.
+- Export dialog supports optional replies and a customizable filename.
+- Added visible fictional-era pills, CW labels, nested inline reply composer with Reply As, Escape-to-close behavior, and safer quote-post handling for private sources.
+- Fixed local datetime formatting for editing posts, poll voting as the selected identity, hashtag indexing in polls/quotes, and scheduled-post refresh after reopening.
